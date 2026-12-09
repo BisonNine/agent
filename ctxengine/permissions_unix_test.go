@@ -1,3 +1,5 @@
+//go:build unix
+
 /******************************************************************************
  * Copyright © 2026 Bison9 Software                                           *
  * Please see LICENSE file for details.                                       *

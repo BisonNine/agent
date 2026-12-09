@@ -90,7 +90,9 @@ type cliRun struct {
 // newCLICommand builds the exec.Cmd for a CLI invocation. The command is tied
 // to ctx, placed in its own process group where the platform supports it, and
 // given a WaitDelay so a descendant holding the output pipes cannot block Wait
-// indefinitely. Callers set Dir, Stdin and Env, then pass the command to runCLI.
+// indefinitely. Callers set Dir, Stdin and Env, then pass the command to runCLI,
+// which must run it: on Windows the command is created suspended and only
+// runCLI resumes it, so Run, or Start and Wait, would never return.
 func newCLICommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // running the host-configured CLI is this function's purpose; no shell is involved
 	cmd.WaitDelay = cliWaitDelay
@@ -114,8 +116,13 @@ func runCLI(ctx context.Context, cmd *exec.Cmd, log *slog.Logger) (*cliRun, erro
 	cmd.Stderr = run.stderr
 
 	started := time.Now()
-	runErr := cmd.Run()
+	runErr := cmd.Start()
+	if runErr == nil {
+		startCLIProcessGroup(ctx, cmd, log)
+		runErr = cmd.Wait()
+	}
 	run.elapsed = time.Since(started)
+	defer releaseCLIProcessGroup(cmd)
 
 	pipesHeldOpen := errors.Is(runErr, exec.ErrWaitDelay)
 	if ctx.Err() != nil || pipesHeldOpen {

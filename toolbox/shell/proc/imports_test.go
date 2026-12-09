@@ -16,12 +16,14 @@ import (
 )
 
 // proc is the process manager under the shell tools: it imports only the
-// standard library, fsmode and its own packages (proctest, the fake clock).
+// standard library, fsmode, golang.org/x/sys (Windows job objects) and its
+// own packages (proctest, the fake clock).
 // Test files are held to the same rule.
 func TestImportsRespectLayering(t *testing.T) {
 	allowed := []string{
 		"go.bison9.com/agent/fsmode",
 		"go.bison9.com/agent/toolbox/shell/proc",
+		"golang.org/x/sys",
 	}
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

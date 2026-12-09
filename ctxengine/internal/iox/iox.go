@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // orDiscard returns log, or a logger that discards when it is nil.
@@ -35,6 +36,20 @@ func CloseQuietly(log *slog.Logger, c io.Closer) {
 	if err := c.Close(); err != nil {
 		orDiscard(log).Debug("close failed", "error", err.Error())
 	}
+}
+
+// ReadDir is os.ReadDir, except that a dir that exists but is not a
+// directory is reported as not a directory on every platform. On Windows
+// os.ReadDir reports such a path as not found (fs.ErrNotExist), which a
+// caller would take for a missing directory.
+func ReadDir(dir string) ([]os.DirEntry, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
+			return nil, &fs.PathError{Op: "readdir", Path: dir, Err: syscall.ENOTDIR}
+		}
+	}
+	return entries, err
 }
 
 // EnsureDir creates dir and any missing parents and sets each directory it

@@ -123,6 +123,7 @@ func TestReset_PreservesArchiveFile(t *testing.T) {
 	archiveDir := t.TempDir()
 	store := newResetStore(key)
 	mgr := newResetManager(t, store, key, WithArchiveDir(archiveDir))
+	t.Cleanup(func() { noErr(t, mgr.Close(context.Background())) })
 
 	// Trigger lazy archive creation by appending a message.
 	mgr.archiveAppend(1, spawnllm.Message{Role: "user", Content: "hello"})
@@ -165,6 +166,7 @@ func TestReset_ArchiveContinuesAfterNewMessages(t *testing.T) {
 	archiveDir := t.TempDir()
 	store := newResetStore(key)
 	mgr := newResetManager(t, store, key, WithArchiveDir(archiveDir))
+	t.Cleanup(func() { noErr(t, mgr.Close(context.Background())) })
 
 	// Write a few messages to the archive before reset, keyed by memory seq.
 	for i := range 3 {

@@ -21,6 +21,9 @@ const (
 // other bits are dropped, keeps the package's default, which is DefaultDir
 // and DefaultFile unless the package documents another; so the zero Modes
 // changes nothing.
+//
+// The modes apply on Unix. Windows ignores them: there a file or directory
+// takes the permissions of the folder it is created in.
 type Modes struct {
 	Dir  fs.FileMode
 	File fs.FileMode

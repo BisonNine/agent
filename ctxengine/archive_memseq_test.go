@@ -6,6 +6,7 @@
 package ctxengine
 
 import (
+	"context"
 	"testing"
 
 	"go.bison9.com/agent/spawnllm"
@@ -72,6 +73,7 @@ func TestArchiveKeyedByMemorySeq_HighSeqRefsSurviveStrip(t *testing.T) {
 		WithContextWindow(100000),
 		WithArchiveDir(t.TempDir()),
 	))
+	t.Cleanup(func() { noErr(t, mgr.Close(context.Background())) })
 
 	// Archive 201 messages keyed by their MEMORY seq (5000..5200), exactly as
 	// AddUserMessage/AddAssistantMessage now do with the seq returned by the

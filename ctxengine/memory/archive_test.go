@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -339,8 +341,12 @@ func TestArchiveStore_ConcurrentReadDuringWrite(t *testing.T) {
 // TestArchiveStore_ErrArchiveUnavailable verifies that opening a bad path
 // returns a store with unavailable=true, and all methods return gracefully.
 func TestArchiveStore_ErrArchiveUnavailable(t *testing.T) {
-	// A path under a non-existent directory that cannot be created.
-	badPath := "/proc/nonexistent/bad.archive.db"
+	// A path whose parent directory cannot be created: it is a regular file.
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badPath := filepath.Join(blocker, "bad.archive.db")
 	a, err := Open(badPath)
 	if !errors.Is(err, ErrArchiveUnavailable) {
 		t.Fatalf("Open bad path error = %v, want ErrArchiveUnavailable", err)
@@ -582,8 +588,7 @@ func TestArchiveStore_Delete(t *testing.T) {
 		t.Fatalf("Delete: %v", err)
 	}
 
-	if _, err := Open(path + " [nonexistent]"); !errors.Is(err, ErrArchiveUnavailable) {
-		// We just verify the file is gone — trying to open with mode=ro should fail.
-		_ = err
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Stat after Delete = %v, want the file gone", err)
 	}
 }

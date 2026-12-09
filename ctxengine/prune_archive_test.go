@@ -33,6 +33,7 @@ func TestPruneArchive_TriggeredOnArchiveOpen(t *testing.T) {
 	// A fresh manager with a count cap of 3 opens the existing archive; the
 	// open path must prune it down to the newest 3.
 	mgr2 := newResetManager(t, newResetStore(key), key, WithArchiveDir(dir), WithArchiveMessageCount(3))
+	t.Cleanup(func() { noErr(t, mgr2.Close(context.Background())) })
 	minSeq, maxSeq, err := mgr2.getOrOpenArchive().Bounds()
 	if err != nil {
 		t.Fatalf("Bounds: %v", err)
@@ -53,6 +54,7 @@ func TestPruneArchive_TriggeredByCompaction(t *testing.T) {
 	const summaryInWindow = `{"version":2,"state":{"goals":[{"text":"g","refs":[{"seq_start":6,"seq_end":6}]}]},"covered_seq_start":0,"covered_seq_end":0}`
 	llm := &mockLLM{responses: []string{summaryInWindow}}
 	mgr := newCompressManager(t, store, []*mockLLM{llm}, WithArchiveDir(dir), WithArchiveMessageCount(3))
+	t.Cleanup(func() { noErr(t, mgr.Close(context.Background())) })
 	mgr.msgCount = len(store.history)
 
 	for i := int64(1); i <= 6; i++ {
@@ -81,6 +83,7 @@ func TestPruneArchive_HonorsMessageCount(t *testing.T) {
 	const key = "prune-session"
 	store := newResetStore(key)
 	mgr := newResetManager(t, store, key, WithArchiveDir(t.TempDir()), WithArchiveMessageCount(3))
+	t.Cleanup(func() { noErr(t, mgr.Close(context.Background())) })
 
 	for i := 1; i <= 10; i++ {
 		mgr.archiveAppend(int64(i), spawnllm.Message{Role: "user", Content: "m"})
@@ -103,6 +106,7 @@ func TestPruneArchive_HonorsMessageDays(t *testing.T) {
 	const key = "prune-session"
 	store := newResetStore(key)
 	mgr := newResetManager(t, store, key, WithArchiveDir(t.TempDir()), WithArchiveDays(2))
+	t.Cleanup(func() { noErr(t, mgr.Close(context.Background())) })
 
 	a := mgr.getOrOpenArchive()
 	now := time.Now()
@@ -131,6 +135,7 @@ func TestPruneArchive_HonorsSummaryCount(t *testing.T) {
 	const key = "prune-session"
 	store := newResetStore(key)
 	mgr := newResetManager(t, store, key, WithArchiveDir(t.TempDir()), WithSummaryMaxCount(2))
+	t.Cleanup(func() { noErr(t, mgr.Close(context.Background())) })
 
 	a := mgr.getOrOpenArchive()
 	for i := range 5 {
@@ -156,6 +161,7 @@ func TestPruneArchive_HonorsSummaryDays(t *testing.T) {
 	const key = "prune-session"
 	store := newResetStore(key)
 	mgr := newResetManager(t, store, key, WithArchiveDir(t.TempDir()), WithSummaryRetentionDays(2))
+	t.Cleanup(func() { noErr(t, mgr.Close(context.Background())) })
 
 	a := mgr.getOrOpenArchive()
 	now := time.Now()
@@ -183,6 +189,7 @@ func TestPruneArchive_ZeroConfigNoOp(t *testing.T) {
 	const key = "prune-session"
 	store := newResetStore(key)
 	mgr := newResetManager(t, store, key, WithArchiveDir(t.TempDir()))
+	t.Cleanup(func() { noErr(t, mgr.Close(context.Background())) })
 
 	a := mgr.getOrOpenArchive()
 	now := time.Now()

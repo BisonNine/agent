@@ -1,4 +1,4 @@
-//go:build !unix
+//go:build !unix && !windows
 
 /******************************************************************************
  * Copyright © 2026 Bison9 Software                                           *
@@ -12,16 +12,34 @@ import (
 	"os/exec"
 )
 
-// Jobs need Unix process groups and signals; Start refuses elsewhere.
+// Jobs need Unix process groups or Windows job objects; Start refuses
+// elsewhere.
 const supported = false
+
+func shellCommand(command string) *exec.Cmd {
+	return exec.Command("sh", "-c", command) //nolint:gosec // never started: Start refuses first
+}
+
+func trackDir(*exec.Cmd, *os.File) {}
 
 func setProcessGroup(*exec.Cmd) {}
 
-func terminateGroup(int) {}
+type procGroup struct{}
 
-func killGroup(int) {}
+func startGroup(*exec.Cmd) (*procGroup, error) { return &procGroup{}, nil }
 
-func groupExists(int) bool { return false }
+func (*procGroup) terminate() {}
+
+func (*procGroup) kill() {}
+
+func (*procGroup) exists() bool { return false }
+
+func (*procGroup) release() {}
+
+func writeInput(f *os.File, data []byte) error {
+	_, err := f.Write(data)
+	return err
+}
 
 func exitStatus(ps *os.ProcessState) (int, string) {
 	if ps == nil {

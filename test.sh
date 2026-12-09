@@ -13,7 +13,8 @@
 #   vet     go vet ./...
 #   vuln    make govulncheck           (vulncheck; needs govulncheck on PATH)
 #   lint    golangci-lint run ./...
-#   tests   go test -race -count=1 ./...
+#   tests   go test -race -count=1 ./...  (without -race where the
+#           platform does not support it, e.g. windows/arm64 or no cgo)
 #
 # Every package is covered: toolspec, accounting, spawnllm, ctxengine and cogmem,
 # including the import-guard tests that keep the layering between them.
@@ -136,8 +137,13 @@ total=0 passed=0 failed=0 skipped=0
 # every test and subtest; failing tests' output is shown.
 go_tests() {
 	local log="$logdir/tests.log" status
+	local race=-race
+	if go test -race -run '^$' ./ident 2>&1 | grep -qE 'race is not supported|race requires cgo'; then
+		race=""
+		echo "${YELLOW}-race is not available on $(go env GOOS)/$(go env GOARCH); running without it${RESET}"
+	fi
 	echo "${BOLD}==> tests${RESET}"
-	go test -race -count=1 -v ./... >"$log" 2>&1
+	go test $race -count=1 -v ./... >"$log" 2>&1
 	status=$?
 	passed=$(grep -cE '^[[:space:]]*--- PASS' "$log")
 	failed=$(grep -cE '^[[:space:]]*--- FAIL' "$log")

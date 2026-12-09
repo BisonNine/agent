@@ -6,6 +6,34 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Windows support. Shell jobs (`toolbox/shell/proc`) now run on Windows,
+  in PowerShell; stopping a job ends it at once, with everything it
+  started. The shell tool on Windows therefore runs every command as a job,
+  as on Unix: background commands and the control tool work, and a command
+  that times out is kept as a job where the host allows it. Commands see the
+  environment variable `PROC_END_DIR_FILE`. On Windows the exec tool's
+  description tells the model the commands run in PowerShell; elsewhere it
+  is unchanged. Stopping a CLI model on Windows
+  also ends the processes it started. Both use Windows job objects
+  (`golang.org/x/sys`, now a direct dependency).
+- `openai_compat.Provider.Close` and `spawnllm.HTTPProvider.Close` release
+  the response log file. `HTTPProvider` is now a `StatefulProvider`, so
+  `models` closes it when it retires a client; a host that closes its
+  providers itself has nothing to change.
+
+### Fixed
+
+- On Windows, session keys holding characters Windows does not allow in a
+  file name (`< > " | ? *` and control characters), or naming a device
+  (`CON`, `NUL` and the like), now map to a valid archive file name. File
+  names on Linux and macOS are unchanged.
+- `memory.ListSessions`, `session.MigrateJSONL` and
+  `SQLiteStore.ListPendingSessions` report an error on Windows when given a
+  file instead of a directory, as they do on Unix, rather than an empty
+  list.
+
 ### Changed
 
 - **BREAKING** "Project" is now "billing code" throughout, the name for what

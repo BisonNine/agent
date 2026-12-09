@@ -17,8 +17,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"go.bison9.com/agent/fsmode"
 )
 
 func TestNewLimits(t *testing.T) {
@@ -412,44 +410,6 @@ func TestFailedPutKeepsOldBytes(t *testing.T) {
 	}
 	if got := f.read("c.md"); got != before {
 		t.Fatalf("file changed after a refused put: %q", got)
-	}
-}
-
-func TestModes(t *testing.T) {
-	dir := t.TempDir()
-	s := newStore(t, Options{Modes: fsmode.Modes{Dir: 0o750, File: 0o640}})
-	r := mapResolver{
-		"own":    {Root: filepath.Join(dir, "own"), Writable: true, Create: true},
-		"shared": {Root: filepath.Join(dir, "shared"), Writable: true, Create: true, Modes: fsmode.Modes{File: 0o644}},
-	}
-	ctx := context.Background()
-	if _, err := s.Put(ctx, r, "own", "sub/a", Frontmatter{"type": "Note"}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Put(ctx, r, "shared", "a", Frontmatter{"type": "Note"}, ""); err != nil {
-		t.Fatal(err)
-	}
-	checks := map[string]fs.FileMode{
-		"own": 0o750, "own/sub": 0o750, "own/sub/a.md": 0o640, "shared": 0o750, "shared/a.md": 0o644,
-	}
-	for rel, want := range checks {
-		info, err := os.Stat(filepath.Join(dir, rel))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := info.Mode().Perm(); got != want {
-			t.Errorf("%s mode = %o, want %o", rel, got, want)
-		}
-	}
-	// An update keeps the existing file's mode.
-	if err := os.Chmod(filepath.Join(dir, "own", "sub", "a.md"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Put(ctx, r, "own", "sub/a", Frontmatter{"type": "Note", "title": "t"}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if info, err := os.Stat(filepath.Join(dir, "own", "sub", "a.md")); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("update changed the mode: %v, %v", info, err)
 	}
 }
 

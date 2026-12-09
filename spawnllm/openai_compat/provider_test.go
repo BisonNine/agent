@@ -1451,6 +1451,7 @@ func TestRequestBodyLogging_PairsWithResponse(t *testing.T) {
 		WithResponseLogFile(logPath),
 		WithModelLabel("test-alias"),
 	)
+	t.Cleanup(p.Close)
 	if _, err := p.Chat(t.Context(), testID, []Message{{Role: "user", Content: "hi"}}, nil, "test-model", nil); err != nil {
 		t.Fatalf("Chat() error = %v", err)
 	}
@@ -1514,6 +1515,7 @@ func TestRequestBodyLogging_RedactsAPIKey(t *testing.T) {
 		WithResponseLogFile(logPath),
 		WithExtraBody(map[string]any{"api_key": "leak-me-not"}),
 	)
+	t.Cleanup(p.Close)
 	if _, err := p.Chat(t.Context(), testID, []Message{{Role: "user", Content: "hi"}}, nil, "test-model", nil); err != nil {
 		t.Fatalf("Chat() error = %v", err)
 	}
@@ -1650,6 +1652,7 @@ func TestResponseLogFile_LogsErrorResponses(t *testing.T) {
 	logPath := filepath.Join(dir, "rrlog.jsonl")
 
 	p := NewProvider("key", server.URL, "", WithResponseLogFile(logPath))
+	t.Cleanup(p.Close)
 	if _, err := p.Chat(t.Context(), testID, []Message{{Role: "user", Content: "hi"}}, nil, "test-model", nil); err == nil {
 		t.Fatalf("expected error from 500 response")
 	}

@@ -27,6 +27,7 @@ func TestImportsRespectLayering(t *testing.T) {
 		"go.bison9.com/agent/accounting",
 		"go.bison9.com/agent/fsmode",
 		"github.com/google/uuid",
+		"golang.org/x/sys", // Windows job objects
 	}
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

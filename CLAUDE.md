@@ -38,7 +38,8 @@ these rules. Now the `imports_test.go` guard in each package does. Keep them:
   `cogmem` take their file and directory modes as an `fsmode.Modes`
   (`WithFileModes`).
 - `spawnllm` imports only `toolspec`, `accounting`, `fsmode`, the standard
-  library, `google/uuid` and provider SDKs.
+  library, `google/uuid`, `golang.org/x/sys` (Windows job objects) and
+  provider SDKs.
 - `cogmem` imports only `toolspec`, `fsmode`, `clock`, `hook` (the one model-caller
   interface, and its `hook.Memory` adapter), the standard library, SQLite,
   `google/uuid` and `yaml.v3`. It never imports `spawnllm`, `models` or
@@ -83,8 +84,8 @@ these rules. Now the `imports_test.go` guard in each package does. Keep them:
   only package that imports mcp-go, and nothing else in the SDK imports
   `mcphost`, so a host with no CLI model never links mcp-go. It knows no
   host name, path, token format or tool prefix: the host passes them in.
-- `toolbox/shell/proc` imports only `fsmode`, the standard library and its
-  own `proctest`. It takes its modes as `Options.Modes` (`fsmode.Modes`).
+- `toolbox/shell/proc` imports only `fsmode`, the standard library,
+  `golang.org/x/sys` (Windows job objects) and its own `proctest`. It takes its modes as `Options.Modes` (`fsmode.Modes`).
 - `toolbox/shell` imports only `toolspec`, `fsmode`, its own `proc`, and the
   standard library. Nothing else in the SDK imports `toolbox`.
 - `toolbox/kb` (knowledge bases as OKF bundles) imports only `fsmode`, the
