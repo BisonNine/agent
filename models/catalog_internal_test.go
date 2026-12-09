@@ -296,7 +296,7 @@ func TestIsolatedChain(t *testing.T) {
 	if err := c.AddProvider(modelspec.Provider{Name: "Claude CLI", Protocol: "claude-cli", Command: cmd, BypassRestrictions: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Add(modelspec.Model{ModelName: "cc", Model: "claude-cli", Provider: "Claude CLI", Env: map[string]string{"OUT": out}}, For(Chat, 0)); err != nil {
+	if err := c.Add(modelspec.Model{ModelName: "cc", Model: "claude-cli", Provider: "Claude CLI", Env: map[string]string{fakeCLIOutEnv: out}}, For(Chat, 0)); err != nil {
 		t.Fatal(err)
 	}
 	ws := t.TempDir()

@@ -17,7 +17,8 @@ import (
 
 // shell imports only toolspec, fsmode, its own proc package and the
 // standard library; never a host, spawnllm, ctxengine or cogmem. Test files
-// are held to the same rule.
+// are held to the same rule, and so is proc, except that it may use
+// golang.org/x/sys.
 func TestImportsRespectLayering(t *testing.T) {
 	allowed := []string{
 		"go.bison9.com/agent/fsmode",
@@ -44,7 +45,9 @@ func TestImportsRespectLayering(t *testing.T) {
 			if first, _, _ := strings.Cut(name, "/"); !strings.Contains(first, ".") {
 				continue
 			}
-			ok := false
+			// proc alone may use x/sys, for Windows job objects (its own
+			// guard lists it).
+			ok := strings.HasPrefix(filepath.ToSlash(path), "proc/") && strings.HasPrefix(name, "golang.org/x/sys/")
 			for _, a := range allowed {
 				if name == a || strings.HasPrefix(name, a+"/") {
 					ok = true

@@ -51,8 +51,7 @@ func TestCLI_JobReleasedAfterRun(t *testing.T) {
 			}
 			if time.Now().After(deadline) {
 				cancel()
-				<-done
-				t.Fatal("the running CLI was never put in a job object")
+				t.Fatalf("the running CLI was never put in a job object (run: %v)", <-done)
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -75,7 +74,7 @@ func TestCLI_JobReleasedAfterRun(t *testing.T) {
 // process that no longer exists cannot be opened; one that has exited but is
 // still referenced by a handle is signalled.
 func processGone(pid int, wait time.Duration) bool {
-	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid)) //nolint:gosec // a Windows pid is a DWORD
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return true
 	}
@@ -91,7 +90,7 @@ func processGone(pid int, wait time.Duration) bool {
 // failing test does not leave it running. It may already have exited.
 func killGrandchild(t *testing.T, pid int) {
 	t.Helper()
-	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid)) //nolint:gosec // a Windows pid is a DWORD
+	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return
 	}

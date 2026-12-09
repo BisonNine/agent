@@ -34,7 +34,7 @@ func finishedRun(stdout, stderr string) *cliRun {
 func exitError(t *testing.T, code int) error {
 	t.Helper()
 	cli := newFakeCLI(t, fakeCLISpec{Exit: code})
-	cmd := exec.Command(cli.command) //nolint:gosec // the test binary itself
+	cmd := exec.Command(cli.command)
 	cmd.Env = append(os.Environ(), fakeCLIEnv+"="+cli.env[fakeCLIEnv])
 	err := cmd.Run()
 	if _, ok := errors.AsType[*exec.ExitError](err); !ok {

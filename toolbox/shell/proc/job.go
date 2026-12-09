@@ -124,7 +124,7 @@ func (m *Manager) launch(j *job, spec Spec) error {
 		trackDir(cmd, cwdf)
 	}
 
-	if err := cmd.Start(); err != nil {
+	if err = cmd.Start(); err != nil {
 		return fail(fmt.Errorf("start command: %w", err))
 	}
 	group, err := startGroup(cmd)

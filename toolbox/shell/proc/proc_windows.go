@@ -179,7 +179,7 @@ func (g *procGroup) exists() bool {
 	}
 	var info jobAccounting
 	err := windows.QueryInformationJobObject(g.job, windows.JobObjectBasicAccountingInformation,
-		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
+		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil) //nolint:gosec // G103: the API takes the struct's address and size
 	return err == nil && info.ActiveProcesses > 0
 }
 

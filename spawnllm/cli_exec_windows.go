@@ -32,6 +32,16 @@ import (
 // startCLIProcessGroup to releaseCLIProcessGroup.
 var cliJobs sync.Map // *exec.Cmd -> windows.Handle
 
+// cliJob returns cmd's job object, if it has one.
+func cliJob(cmd *exec.Cmd) (windows.Handle, bool) {
+	v, ok := cliJobs.Load(cmd)
+	if !ok {
+		return 0, false
+	}
+	job, ok := v.(windows.Handle)
+	return job, ok
+}
+
 // cliCancelledExitCode is the exit code of processes ended by a cancel.
 const cliCancelledExitCode = 1
 
@@ -44,8 +54,8 @@ func setCLIProcessGroup(cmd *exec.Cmd) {
 	}
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	cmd.Cancel = func() error {
-		if job, ok := cliJobs.Load(cmd); ok {
-			if err := windows.TerminateJobObject(job.(windows.Handle), cliCancelledExitCode); err == nil {
+		if job, ok := cliJob(cmd); ok {
+			if err := windows.TerminateJobObject(job, cliCancelledExitCode); err == nil {
 				return nil
 			}
 		}
@@ -128,11 +138,11 @@ func resumeCLIProcess(pid uint32) error {
 
 // killCLIProcessGroup terminates every process left in the CLI's job object.
 func killCLIProcessGroup(cmd *exec.Cmd, log *slog.Logger) {
-	job, ok := cliJobs.Load(cmd)
+	job, ok := cliJob(cmd)
 	if !ok {
 		return
 	}
-	if err := windows.TerminateJobObject(job.(windows.Handle), cliCancelledExitCode); err != nil {
+	if err := windows.TerminateJobObject(job, cliCancelledExitCode); err != nil {
 		log.Debug("killing CLI job object", "pid", cmd.Process.Pid, "error", err.Error())
 	}
 }
@@ -140,7 +150,11 @@ func killCLIProcessGroup(cmd *exec.Cmd, log *slog.Logger) {
 // releaseCLIProcessGroup closes the CLI's job object once Wait has returned
 // (so Cancel can no longer use it).
 func releaseCLIProcessGroup(cmd *exec.Cmd) {
-	if job, ok := cliJobs.LoadAndDelete(cmd); ok {
-		windows.CloseHandle(job.(windows.Handle)) //nolint:errcheck // nothing more is done with it
+	v, ok := cliJobs.LoadAndDelete(cmd)
+	if !ok {
+		return
+	}
+	if job, ok := v.(windows.Handle); ok {
+		windows.CloseHandle(job) //nolint:errcheck // nothing more is done with it
 	}
 }

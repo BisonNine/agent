@@ -85,6 +85,27 @@ func runFakeCLI(path string) int {
 	return code
 }
 
+// startFakeChild starts the test binary as the fake CLI's long-lived child,
+// sharing the fake's stdout and stderr.
+func startFakeChild(c *fakeChild) (*exec.Cmd, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	childSpec, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	child := exec.Command(self)
+	child.Env = append(os.Environ(), fakeChildEnv+"="+string(childSpec))
+	child.Stdout = os.Stdout
+	child.Stderr = os.Stderr
+	if err = child.Start(); err != nil {
+		return nil, err
+	}
+	return child, nil
+}
+
 // fakeCLIMain acts out the spec at path and returns its exit code.
 func fakeCLIMain(path string) (int, error) {
 	raw, err := os.ReadFile(path)
@@ -92,24 +113,12 @@ func fakeCLIMain(path string) (int, error) {
 		return 0, err
 	}
 	var spec fakeCLISpec
-	if err := json.Unmarshal(raw, &spec); err != nil {
+	if err = json.Unmarshal(raw, &spec); err != nil {
 		return 0, err
 	}
 	var child *exec.Cmd
 	if spec.Child != nil {
-		self, err := os.Executable()
-		if err != nil {
-			return 0, err
-		}
-		childSpec, err := json.Marshal(spec.Child)
-		if err != nil {
-			return 0, err
-		}
-		child = exec.Command(self) //nolint:gosec // the test binary itself
-		child.Env = append(os.Environ(), fakeChildEnv+"="+string(childSpec))
-		child.Stdout = os.Stdout
-		child.Stderr = os.Stderr
-		if err := child.Start(); err != nil {
+		if child, err = startFakeChild(spec.Child); err != nil {
 			return 0, err
 		}
 	}

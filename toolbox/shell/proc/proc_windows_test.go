@@ -31,7 +31,7 @@ import (
 // processGone reports whether pid has ended, waiting up to five seconds.
 func processGone(t *testing.T, pid int) bool {
 	t.Helper()
-	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid)) //nolint:gosec // a Windows pid is a DWORD
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		return true // no such process
 	}
@@ -79,7 +79,9 @@ func TestWindowsStopEndsGrandchild(t *testing.T) {
 	deadline := time.Now().Add(20 * time.Second)
 	for pid == 0 && time.Now().Before(deadline) {
 		if data, err := os.ReadFile(pidFile); err == nil {
-			pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+			if n, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				pid = n
+			}
 		}
 		if pid == 0 {
 			time.Sleep(100 * time.Millisecond)
