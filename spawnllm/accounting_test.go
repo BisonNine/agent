@@ -8,12 +8,10 @@ package spawnllm
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,29 +23,17 @@ import (
 // testID is the accounting identity the tests launch calls with.
 var testID = accounting.Identity{Agent: "alice"}
 
-// markerCLI writes a CLI script that creates a marker file when it runs and
-// prints stdout. It returns the script and the marker's path.
-func markerCLI(t *testing.T, stdout string) (string, string) {
+// markerCLI returns a fake CLI that prints stdout; ran reports whether it
+// was started.
+func markerCLI(t *testing.T, stdout string) *fakeCLI {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("mock CLI scripts not supported on Windows")
-	}
-	dir := t.TempDir()
-	out := filepath.Join(dir, "stdout.txt")
-	if err := os.WriteFile(out, []byte(stdout), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	marker := filepath.Join(dir, "ran")
-	script := filepath.Join(dir, "cli")
-	body := fmt.Sprintf("#!/bin/sh\ntouch '%s'\ncat '%s'\n", marker, out)
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return script, marker
+	return newFakeCLI(t, fakeCLISpec{Stdout: stdout})
 }
 
-func ran(marker string) bool {
-	_, err := os.Stat(marker)
+// ran reports whether the fake CLI was started: it records its arguments
+// as soon as it runs.
+func ran(cli *fakeCLI) bool {
+	_, err := os.Stat(filepath.Join(cli.dir, "args"))
 	return err == nil
 }
 
@@ -69,7 +55,7 @@ func known(v int64) accounting.Int { return accounting.KnownInt(v) }
 
 var cliCases = []struct {
 	provider string
-	build    func(script string) LLMProvider
+	build    func(cli *fakeCLI) LLMProvider
 	stdout   string
 	model    string // model requested
 	// wantModel is the model recorded: the one the CLI reports serving.
@@ -81,7 +67,7 @@ var cliCases = []struct {
 }{
 	{
 		provider: "claude-cli",
-		build:    func(s string) LLMProvider { return NewClaudeCliProvider(s, "", nil, nil) },
+		build:    func(c *fakeCLI) LLMProvider { return NewClaudeCliProvider(c.command, "", nil, c.env) },
 		stdout: `{"type":"result","subtype":"success","is_error":false,"result":"hi","total_cost_usd":0.005,` +
 			`"num_turns":1,"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":100,` +
 			`"cache_read_input_tokens":0},"modelUsage":{"claude-test-1":{"inputTokens":10,"outputTokens":5}}}`,
@@ -92,7 +78,7 @@ var cliCases = []struct {
 	},
 	{
 		provider: "codex-cli",
-		build:    func(s string) LLMProvider { return NewCodexCliProvider(s, "", nil, nil) },
+		build:    func(c *fakeCLI) LLMProvider { return NewCodexCliProvider(c.command, "", nil, c.env) },
 		stdout: `{"type":"item.completed","item":{"id":"i0","type":"command_execution","command":"ls","status":"completed"}}` + "\n" +
 			`{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"hi"}}` + "\n" +
 			`{"type":"turn.completed","usage":{"input_tokens":50,"cached_input_tokens":10,"output_tokens":15}}` + "\n",
@@ -104,7 +90,7 @@ var cliCases = []struct {
 	},
 	{
 		provider: "cursor-cli",
-		build:    func(s string) LLMProvider { return NewCursorCliProvider(s, "", nil, nil) },
+		build:    func(c *fakeCLI) LLMProvider { return NewCursorCliProvider(c.command, "", nil, c.env) },
 		stdout: `{"type":"result","is_error":false,"result":"hi","model":"cursor-test",` +
 			`"usage":{"inputTokens":7,"outputTokens":3,"cacheReadTokens":0,"cacheWriteTokens":2}}`,
 		model:     "auto",
@@ -113,7 +99,7 @@ var cliCases = []struct {
 	},
 	{
 		provider: "antigravity-cli",
-		build:    func(s string) LLMProvider { return NewAntigravityCliProvider(s, "", nil, nil) },
+		build:    func(c *fakeCLI) LLMProvider { return NewAntigravityCliProvider(c.command, "", nil, c.env) },
 		stdout: `{"status":"SUCCESS","response":"hi","model":"gemini-test",` +
 			`"usage":{"input_tokens":5,"output_tokens":2,"cache_read_tokens":1}}`,
 		model:     "gemini-test",
@@ -122,7 +108,7 @@ var cliCases = []struct {
 	},
 	{
 		provider: "opencode-cli",
-		build:    func(s string) LLMProvider { return NewOpenCodeCliProvider(s, "", nil, nil) },
+		build:    func(c *fakeCLI) LLMProvider { return NewOpenCodeCliProvider(c.command, "", nil, c.env) },
 		stdout: `{"type":"tool_use","part":{"type":"tool","id":"c1","tool":"example_echo","state":{"status":"completed"}}}` + "\n" +
 			`{"type":"text","part":{"id":"t1","text":"hi"}}` + "\n" +
 			`{"type":"step_finish","part":{"reason":"stop","cost":0.004,"tokens":{"input":9,"output":3,"reasoning":1,"cache":{"read":4,"write":2}}}}` + "\n",
@@ -139,13 +125,13 @@ func TestCLIProvidersRejectInvalidIdentity(t *testing.T) {
 		for _, r := range launchtest.Rejected {
 			t.Run(c.provider+"/"+r.Name, func(t *testing.T) {
 				rec := launchtest.Capture(t)
-				script, marker := markerCLI(t, c.stdout)
-				_, err := c.build(script).Chat(context.Background(), r.ID,
+				cli := markerCLI(t, c.stdout)
+				_, err := c.build(cli).Chat(context.Background(), r.ID,
 					[]Message{{Role: "user", Content: "hi"}}, nil, c.model, nil)
 				if !errors.Is(err, r.Want) {
 					t.Fatalf("err = %v, want %v", err, r.Want)
 				}
-				if ran(marker) {
+				if ran(cli) {
 					t.Error("the CLI was started for a refused identity")
 				}
 				got := rec.One()
@@ -166,12 +152,12 @@ func TestCLIProvidersAccountSuccess(t *testing.T) {
 	for _, c := range cliCases {
 		t.Run(c.provider, func(t *testing.T) {
 			rec := launchtest.Capture(t)
-			script, marker := markerCLI(t, c.stdout)
-			if _, err := c.build(script).Chat(context.Background(), testID,
+			cli := markerCLI(t, c.stdout)
+			if _, err := c.build(cli).Chat(context.Background(), testID,
 				[]Message{{Role: "user", Content: "hi"}}, nil, c.model, nil); err != nil {
 				t.Fatalf("Chat: %v", err)
 			}
-			if !ran(marker) {
+			if !ran(cli) {
 				t.Fatal("the CLI did not run")
 			}
 			got := rec.One()
@@ -199,8 +185,8 @@ func TestCLIProvidersAccountSuccess(t *testing.T) {
 
 func TestCLIWithoutUsageLeavesTokensUnknown(t *testing.T) {
 	rec := launchtest.Capture(t)
-	script, _ := markerCLI(t, `{"type":"result","subtype":"success","is_error":false,"result":"hi"}`)
-	if _, err := NewClaudeCliProvider(script, "", nil, nil).Chat(context.Background(), testID,
+	cli := markerCLI(t, `{"type":"result","subtype":"success","is_error":false,"result":"hi"}`)
+	if _, err := NewClaudeCliProvider(cli.command, "", nil, cli.env).Chat(context.Background(), testID,
 		[]Message{{Role: "user", Content: "hi"}}, nil, "", nil); err != nil {
 		t.Fatalf("Chat: %v", err)
 	}
@@ -209,9 +195,9 @@ func TestCLIWithoutUsageLeavesTokensUnknown(t *testing.T) {
 
 func TestIdentityIsNormalisedInRecord(t *testing.T) {
 	rec := launchtest.Capture(t)
-	script, _ := markerCLI(t, cliCases[0].stdout)
+	cli := markerCLI(t, cliCases[0].stdout)
 	id := accounting.Identity{Agent: "  bob ", Name: " Bob the builder ", BillingCode: " shed "}
-	if _, err := NewClaudeCliProvider(script, "", nil, nil).Chat(context.Background(), id,
+	if _, err := NewClaudeCliProvider(cli.command, "", nil, cli.env).Chat(context.Background(), id,
 		[]Message{{Role: "user", Content: "hi"}}, nil, "", nil); err != nil {
 		t.Fatalf("Chat: %v", err)
 	}
@@ -272,23 +258,10 @@ func TestUnconfiguredProviderIsAccounted(t *testing.T) {
 	}
 }
 
-// exitCLI writes a CLI script that prints stdout and exits with code.
-func exitCLI(t *testing.T, stdout string, code int) string {
+// exitCLI returns a fake CLI that prints stdout and exits with code.
+func exitCLI(t *testing.T, stdout string, code int) *fakeCLI {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("mock CLI scripts not supported on Windows")
-	}
-	dir := t.TempDir()
-	out := filepath.Join(dir, "stdout.txt")
-	if err := os.WriteFile(out, []byte(stdout), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	script := filepath.Join(dir, "cli")
-	body := fmt.Sprintf("#!/bin/sh\ncat '%s'\nexit %d\n", out, code)
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return script
+	return newFakeCLI(t, fakeCLISpec{Stdout: stdout, Exit: code})
 }
 
 // A failed CLI run stays a failure in its status, with the measured outcome
@@ -296,7 +269,7 @@ func exitCLI(t *testing.T, stdout string, code int) string {
 func TestCLIFailureKeepsReportedUsage(t *testing.T) {
 	tests := []struct {
 		name     string
-		build    func(script string) LLMProvider
+		build    func(cli *fakeCLI) LLMProvider
 		stdout   string
 		exitCode int
 		wantStop string
@@ -304,7 +277,7 @@ func TestCLIFailureKeepsReportedUsage(t *testing.T) {
 	}{
 		{
 			name:  "antigravity denied actions",
-			build: func(s string) LLMProvider { return NewAntigravityCliProvider(s, "", nil, nil) },
+			build: func(c *fakeCLI) LLMProvider { return NewAntigravityCliProvider(c.command, "", nil, c.env) },
 			stdout: `{"status":"SUCCESS","response":"","denied_actions":[{"action":"run_command"}],` +
 				`"usage":{"input_tokens":5,"output_tokens":0}}`,
 			wantStop: "parse_error",
@@ -312,7 +285,7 @@ func TestCLIFailureKeepsReportedUsage(t *testing.T) {
 		},
 		{
 			name:     "non-zero exit with empty result",
-			build:    func(s string) LLMProvider { return NewClaudeCliProvider(s, "", nil, nil) },
+			build:    func(c *fakeCLI) LLMProvider { return NewClaudeCliProvider(c.command, "", nil, c.env) },
 			stdout:   `{"type":"result","is_error":false,"result":"","usage":{"input_tokens":2,"output_tokens":0}}`,
 			exitCode: 1,
 			wantStop: "error",
@@ -320,7 +293,7 @@ func TestCLIFailureKeepsReportedUsage(t *testing.T) {
 		},
 		{
 			name:  "claude is_error with cost",
-			build: func(s string) LLMProvider { return NewClaudeCliProvider(s, "", nil, nil) },
+			build: func(c *fakeCLI) LLMProvider { return NewClaudeCliProvider(c.command, "", nil, c.env) },
 			stdout: `{"type":"result","subtype":"error","is_error":true,"result":"quota exceeded",` +
 				`"total_cost_usd":0.01,"usage":{"input_tokens":4,"output_tokens":1}}`,
 			wantStop: "parse_error",
@@ -328,7 +301,7 @@ func TestCLIFailureKeepsReportedUsage(t *testing.T) {
 		},
 		{
 			name:  "claude is_error with cost, non-zero exit",
-			build: func(s string) LLMProvider { return NewClaudeCliProvider(s, "", nil, nil) },
+			build: func(c *fakeCLI) LLMProvider { return NewClaudeCliProvider(c.command, "", nil, c.env) },
 			stdout: `{"type":"result","subtype":"error","is_error":true,"result":"overloaded",` +
 				`"total_cost_usd":0.01,"usage":{"input_tokens":4,"output_tokens":1}}`,
 			exitCode: 1,
@@ -339,8 +312,8 @@ func TestCLIFailureKeepsReportedUsage(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := launchtest.Capture(t)
-			script := exitCLI(t, tt.stdout, tt.exitCode)
-			resp, err := tt.build(script).Chat(context.Background(), testID,
+			cli := exitCLI(t, tt.stdout, tt.exitCode)
+			resp, err := tt.build(cli).Chat(context.Background(), testID,
 				[]Message{{Role: "user", Content: "hi"}}, nil, "", nil)
 			if err == nil {
 				t.Fatal("Chat succeeded, want an error")
@@ -383,8 +356,8 @@ func TestCodexToolCalls(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := launchtest.Capture(t)
-			script, _ := markerCLI(t, strings.Join(tt.events, "\n")+"\n")
-			if _, err := NewCodexCliProvider(script, "", nil, nil).Chat(context.Background(), testID,
+			cli := markerCLI(t, strings.Join(tt.events, "\n")+"\n")
+			if _, err := NewCodexCliProvider(cli.command, "", nil, cli.env).Chat(context.Background(), testID,
 				[]Message{{Role: "user", Content: "hi"}}, nil, "", nil); err != nil {
 				t.Fatalf("Chat: %v", err)
 			}

@@ -7,7 +7,6 @@ package spawnllm
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 )
@@ -39,8 +38,8 @@ func TestCursorCliProvider_GetDefaultModel(t *testing.T) {
 // envelope and checks the result text and camelCase usage mapping.
 func TestCursorCliProvider_Chat_ParsesResult(t *testing.T) {
 	const out = `{"type":"result","subtype":"success","is_error":false,"duration_ms":1710,"duration_api_ms":1710,"result":"ok","session_id":"s","request_id":"r","usage":{"inputTokens":4385,"outputTokens":18,"cacheReadTokens":8576,"cacheWriteTokens":2}}`
-	script := createMockCLI(t, out, "", 0)
-	p := NewCursorCliProvider(script, t.TempDir(), nil, nil)
+	cli := createMockCLI(t, out, "", 0)
+	p := NewCursorCliProvider(cli.command, t.TempDir(), nil, cli.env)
 
 	resp, err := p.Chat(context.Background(), testID,
 		[]Message{{Role: "user", Content: "respond with ok"}}, nil, "", nil)
@@ -71,8 +70,8 @@ func TestCursorCliProvider_Chat_ParsesResult(t *testing.T) {
 // TestCursorCliProvider_Chat_Error surfaces an is_error envelope as an error.
 func TestCursorCliProvider_Chat_Error(t *testing.T) {
 	const out = `{"type":"result","subtype":"error","is_error":true,"result":"boom"}`
-	script := createMockCLI(t, out, "", 0)
-	p := NewCursorCliProvider(script, t.TempDir(), nil, nil)
+	cli := createMockCLI(t, out, "", 0)
+	p := NewCursorCliProvider(cli.command, t.TempDir(), nil, cli.env)
 
 	_, err := p.Chat(context.Background(), testID,
 		[]Message{{Role: "user", Content: "x"}}, nil, "", nil)
@@ -84,20 +83,15 @@ func TestCursorCliProvider_Chat_Error(t *testing.T) {
 // TestCursorCliProvider_Chat_Args checks the base args, that a placeholder model
 // adds no --model flag, and that a real model id does.
 func TestCursorCliProvider_Chat_Args(t *testing.T) {
-	argsFile := t.TempDir() + "/args.txt"
-	script := createArgCaptureCLI(t, argsFile)
+	cli := createArgCaptureCLI(t)
 
 	readArgs := func(model string) string {
-		p := NewCursorCliProvider(script, t.TempDir(), []string{"--yolo"}, nil)
+		p := NewCursorCliProvider(cli.command, t.TempDir(), []string{"--yolo"}, cli.env)
 		if _, err := p.Chat(context.Background(), testID,
 			[]Message{{Role: "user", Content: "hi"}}, nil, model, nil); err != nil {
 			t.Fatalf("Chat: %v", err)
 		}
-		b, err := os.ReadFile(argsFile)
-		if err != nil {
-			t.Fatalf("read args: %v", err)
-		}
-		return string(b)
+		return cli.argLine(t)
 	}
 
 	base := readArgs("")

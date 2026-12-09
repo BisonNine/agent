@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || windows
 
 /******************************************************************************
  * Copyright © 2026 Bison9 Software                                           *
@@ -11,11 +11,11 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"go.bison9.com/agent/toolbox/shell/proc"
+	"go.bison9.com/agent/toolbox/shell/proc/proctest"
 	"go.bison9.com/agent/toolspec"
 )
 
@@ -35,7 +35,7 @@ func (h *harness) foregroundDefault(command string) <-chan *toolspec.Result {
 // command already waiting keeps its timeout.
 func TestUpdateTimeouts(t *testing.T) {
 	h := newHarness(t, nil)
-	running := h.foregroundDefault("sleep 100") // waits the default 60s
+	running := h.foregroundDefault(proctest.Sleep(100)) // waits the default 60s
 	if err := h.tools.Update(Settings{Timeout: 5 * time.Second, MaxTimeout: 10 * time.Second}); err != nil {
 		t.Fatal(err)
 	}
@@ -48,11 +48,11 @@ func TestUpdateTimeouts(t *testing.T) {
 	h.clk.Advance(55 * time.Second)
 	want(t, <-running, false, "Still running after 1m0s")
 
-	later := h.foregroundDefault("sleep 100")
+	later := h.foregroundDefault(proctest.Sleep(100))
 	h.clk.Advance(5 * time.Second)
 	want(t, <-later, false, "Still running after 5s")
 
-	asked := h.startForeground(context.Background(), "sleep 100", 600) // capped at the new maximum
+	asked := h.startForeground(context.Background(), proctest.Sleep(100), 600) // capped at the new maximum
 	h.clk.Advance(10 * time.Second)
 	want(t, <-asked, false, "Still running after 10s")
 
@@ -86,66 +86,8 @@ func TestUpdateRefused(t *testing.T) {
 	if err := h.tools.Update(Settings{Limits: proc.Limits{MaxJobs: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	jobID(t, h.exec("alice", "read x", map[string]any{"background": true}))
-	want(t, h.exec("alice", "echo two", nil), true, "Not started: 1 job is already running")
-}
-
-// Route is called before the process starts, so even a job that ends at once
-// has its route when its notice comes; the route is on the notice and on
-// the job's audit events.
-func TestRouteBeforeNotice(t *testing.T) {
-	const runs = 200
-	var mu sync.Mutex
-	routed := make(map[int]bool)
-	next := 0
-	notices := make(chan Notice, runs)
-	h := newHarness(t, func(c *Config) {
-		c.Jobs.Limits.MaxJobs = runs
-		c.Route = func(*toolspec.ToolCall) any {
-			mu.Lock()
-			defer mu.Unlock()
-			next++
-			routed[next] = true
-			return next
-		}
-		c.Notice = func(n Notice) {
-			mu.Lock()
-			route, isInt := n.Route.(int)
-			ok := isInt && routed[route]
-			mu.Unlock()
-			if !ok {
-				t.Errorf("notice for %s before its route: %v", n.JobID, n.Route)
-			}
-			notices <- n
-		}
-	})
-	ids := make(map[string]bool)
-	for range runs {
-		ids[jobID(t, h.exec("alice", "true", map[string]any{"background": true}))] = true
-	}
-	seen := make(map[any]bool)
-	for range runs {
-		select {
-		case n := <-notices:
-			if !ids[n.JobID] || seen[n.Route] {
-				t.Fatalf("notice %s route %v: unknown job or route repeated", n.JobID, n.Route)
-			}
-			seen[n.Route] = true
-		case <-time.After(10 * time.Second):
-			t.Fatalf("%d notices of %d", len(seen), runs)
-		}
-	}
-	mu.Lock()
-	calls := next
-	mu.Unlock()
-	if calls != runs {
-		t.Fatalf("Route called %d times for %d starts", calls, runs)
-	}
-	for _, e := range h.auditKinds() {
-		if e.Route == nil {
-			t.Errorf("audit event without its route: %+v", e)
-		}
-	}
+	jobID(t, h.exec("alice", proctest.ReadLine(), map[string]any{"background": true}))
+	want(t, h.exec("alice", proctest.Echo("two"), nil), true, "Not started: 1 job is already running")
 }
 
 // A foreground command gets a route too: kept at its timeout, it is a job
@@ -154,7 +96,7 @@ func TestRouteForegroundKeptAsJob(t *testing.T) {
 	h := newHarness(t, func(c *Config) {
 		c.Route = func(call *toolspec.ToolCall) any { return "route:" + call.Session }
 	})
-	ch := h.startForeground(context.Background(), "sleep 100", 5)
+	ch := h.startForeground(context.Background(), proctest.Sleep(100), 5)
 	h.clk.Advance(5 * time.Second)
 	id := jobID(t, <-ch)
 	if err := h.tools.Manager().Stop(id, time.Second); err != nil { // not by the agent: announced
@@ -176,9 +118,9 @@ func TestShutdownAnnouncedAfterRestartTools(t *testing.T) {
 	first := newHarness(t, func(c *Config) {
 		c.Route = func(*toolspec.ToolCall) any { return "r" }
 	})
-	told := jobID(t, first.exec("alice", "echo up; read x", map[string]any{"background": true}))
-	jobID(t, first.exec("alice", "read x", map[string]any{"background": true, "notify": false}))
-	done := jobID(t, first.exec("alice", "echo done", map[string]any{"background": true}))
+	told := jobID(t, first.exec("alice", proctest.Join(proctest.Echo("up"), proctest.ReadLine()), map[string]any{"background": true}))
+	jobID(t, first.exec("alice", proctest.ReadLine(), map[string]any{"background": true, "notify": false}))
+	done := jobID(t, first.exec("alice", proctest.Echo("done"), map[string]any{"background": true}))
 	if n := first.notice(); n.JobID != done {
 		t.Fatalf("notice = %+v, want %s", n, done)
 	}

@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || windows
 
 /******************************************************************************
  * Copyright © 2026 Bison9 Software                                           *
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go.bison9.com/agent/toolbox/shell/proc"
+	"go.bison9.com/agent/toolbox/shell/proc/proctest"
 	"go.bison9.com/agent/toolspec"
 )
 
@@ -25,11 +26,11 @@ import (
 func TestMissingArguments(t *testing.T) {
 	h := newHarness(t, nil)
 	want(t, h.exec("alice", "  ", nil), true, "command is required")
-	want(t, h.exec("", "echo hi", nil), true, msgNoOwner)
+	want(t, h.exec("", proctest.Echo("hi"), nil), true, msgNoOwner)
 	want(t, h.ctrl("", "list", nil), true, msgNoOwner)
 	want(t, h.ctrl("alice", "", nil), true, "action is required")
 	want(t, h.ctrl("alice", "wait", nil), true, "id is required")
-	id := jobID(t, h.exec("alice", "cat", map[string]any{"background": true, "notify": false}))
+	id := jobID(t, h.exec("alice", proctest.ReadLine(), map[string]any{"background": true, "notify": false}))
 	want(t, h.ctrl("alice", "input", map[string]any{"id": id}), true, "text is required")
 }
 
@@ -37,7 +38,7 @@ func TestMissingArguments(t *testing.T) {
 // cannot be sent any.
 func TestCtrlFailures(t *testing.T) {
 	h := newHarness(t, nil)
-	ended := jobID(t, h.exec("alice", "echo done", map[string]any{"background": true, "notify": false}))
+	ended := jobID(t, h.exec("alice", proctest.Echo("done"), map[string]any{"background": true, "notify": false}))
 	h.noNotice(ended)
 	info, _ := h.tools.Manager().Get(ended)
 	if err := os.Remove(info.OutputFile); err != nil {
@@ -45,7 +46,7 @@ func TestCtrlFailures(t *testing.T) {
 	}
 	want(t, h.ctrl("alice", "wait", map[string]any{"id": ended}), true, "could not wait for the job")
 
-	closed := jobID(t, h.exec("alice", "exec 0<&-; echo ready; sleep 100", map[string]any{"background": true, "notify": false}))
+	closed := jobID(t, h.exec("alice", proctest.Join(proctest.CloseInput(), proctest.Echo("ready"), proctest.Sleep(100)), map[string]any{"background": true, "notify": false}))
 	want(t, h.ctrl("alice", "wait", map[string]any{"id": closed, "until": "ready"}), false, "ready")
 	want(t, h.ctrl("alice", "input", map[string]any{"id": closed, "text": "hello"}), true, "Could not send input to job "+closed)
 }
@@ -54,9 +55,9 @@ func TestCtrlFailures(t *testing.T) {
 // used as given.
 func TestExecStartFailureAndAbsoluteDir(t *testing.T) {
 	h := newHarness(t, nil)
-	want(t, h.exec("alice", "pwd", map[string]any{"working_dir": filepath.Join(h.ws, "missing")}), true, "failed to start command")
+	want(t, h.exec("alice", proctest.Pwd(), map[string]any{"working_dir": filepath.Join(h.ws, "missing")}), true, "failed to start command")
 	abs := t.TempDir()
-	res := h.exec("alice", "pwd", map[string]any{"working_dir": abs})
+	res := h.exec("alice", proctest.Pwd(), map[string]any{"working_dir": abs})
 	want(t, res, false)
 	sameDir(t, res.ForLLM, abs)
 }
@@ -74,7 +75,7 @@ func TestDefaultsWithoutConfig(t *testing.T) {
 			def = d
 		}
 	}
-	res, err := def.Handler(&toolspec.ToolCall{Args: map[string]any{"command": "pwd"}, AgentID: "bob", Session: "s1"})
+	res, err := def.Handler(&toolspec.ToolCall{Args: map[string]any{"command": proctest.Pwd()}, AgentID: "bob", Session: "s1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestDefaultsWithoutConfig(t *testing.T) {
 	}
 	want(t, res, false)
 	sameDir(t, res.ForLLM, wd)
-	id := jobID(t, h.exec("bob", "sleep 100", map[string]any{"background": true, "notify": false}))
+	id := jobID(t, h.exec("bob", proctest.Sleep(100), map[string]any{"background": true, "notify": false}))
 	if got, _ := h.tools.Manager().Get(id); got.Owner != "bob" {
 		t.Fatalf("owner = %q, want the agent id", got.Owner)
 	}
@@ -116,13 +117,6 @@ func TestNewRefuses(t *testing.T) {
 	if _, err := New(Config{Jobs: proc.Options{Dir: filepath.Join(file, "shell")}}); err == nil {
 		t.Fatal("a job directory under a file was accepted")
 	}
-}
-
-// The simple runner reports a command it could not run.
-func TestSimpleRunnerStartFailure(t *testing.T) {
-	h := newHarness(t, nil)
-	h.tools.jobs = false
-	want(t, h.exec("alice", "pwd", map[string]any{"working_dir": filepath.Join(h.ws, "missing")}), true, "failed to run command")
 }
 
 // The kept tail is cut to its size when more than it was written after

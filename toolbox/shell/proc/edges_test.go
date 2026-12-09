@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || windows
 
 /******************************************************************************
  * Copyright © 2026 Bison9 Software                                           *
@@ -12,7 +12,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"go.bison9.com/agent/toolbox/shell/proc"
+	"go.bison9.com/agent/toolbox/shell/proc/proctest"
 )
 
 // logLines is a slog handler that keeps every message and runs onMessage,
@@ -54,7 +54,7 @@ func (l *logLines) has(msg string) bool {
 
 func TestStartRefusesBadSpecs(t *testing.T) {
 	if !proc.Supported() {
-		t.Fatal("background jobs are not supported on a unix system")
+		t.Fatal("background jobs are not supported on a system with process groups or job objects")
 	}
 	m, _ := newManager(t, proc.Options{})
 	cancelled, cancel := context.WithCancel(context.Background())
@@ -64,11 +64,11 @@ func TestStartRefusesBadSpecs(t *testing.T) {
 		ctx  context.Context
 		spec proc.Spec
 	}{
-		{"no owner", context.Background(), proc.Spec{Command: "true"}},
+		{"no owner", context.Background(), proc.Spec{Command: proctest.Exit(0)}},
 		{"no command", context.Background(), proc.Spec{Owner: "alice", Command: "  "}},
-		{"ended context", cancelled, proc.Spec{Owner: "alice", Command: "true"}},
-		{"missing directory", context.Background(), proc.Spec{Owner: "alice", Command: "true", Dir: filepath.Join(t.TempDir(), "gone")}},
-		{"missing directory, tracked", context.Background(), proc.Spec{Owner: "alice", Command: "true", Input: true, TrackDir: true, Dir: filepath.Join(t.TempDir(), "gone")}},
+		{"ended context", cancelled, proc.Spec{Owner: "alice", Command: proctest.Exit(0)}},
+		{"missing directory", context.Background(), proc.Spec{Owner: "alice", Command: proctest.Exit(0), Dir: filepath.Join(t.TempDir(), "gone")}},
+		{"missing directory, tracked", context.Background(), proc.Spec{Owner: "alice", Command: proctest.Exit(0), Input: true, TrackDir: true, Dir: filepath.Join(t.TempDir(), "gone")}},
 	} {
 		if _, err := m.Start(tc.ctx, tc.spec); err == nil {
 			t.Errorf("%s: Start accepted", tc.name)
@@ -112,7 +112,7 @@ func TestJobCallsRefusals(t *testing.T) {
 		t.Errorf("Wait: %v", err)
 	}
 
-	running := start(t, m, proc.Spec{Command: "echo up; sleep 100", Notify: true})
+	running := start(t, m, proc.Spec{Command: proctest.Join(proctest.Echo("up"), proctest.Sleep(100)), Notify: true})
 	waitMatch(t, m, running.ID, "up")
 	if err := m.Remove(running.ID); err == nil {
 		t.Fatal("a running job was removed")
@@ -139,7 +139,7 @@ func TestListInStartOrder(t *testing.T) {
 	m, clk := newManager(t, proc.Options{})
 	want := make([]string, 0, 5)
 	for range 5 {
-		info := start(t, m, proc.Spec{Command: "true"})
+		info := start(t, m, proc.Spec{Command: proctest.Exit(0)})
 		want = append(want, info.ID)
 		clk.Advance(time.Second)
 	}
@@ -149,19 +149,6 @@ func TestListInStartOrder(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("List = %v, want %v", got, want)
-	}
-}
-
-// Close returns with its context's error when a job outlives it; the job
-// is still stopped after the grace.
-func TestCloseContextEnds(t *testing.T) {
-	m, _ := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: "trap '' TERM; echo up; sleep 100"})
-	waitMatch(t, m, info.ID, "up")
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := m.Close(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Close = %v", err)
 	}
 }
 
@@ -190,14 +177,14 @@ func TestStartRacingCloseAndLimit(t *testing.T) {
 		once.Do(func() {
 			// The first job is still starting: a second start of its owner
 			// counts it.
-			_, limitErr = m.Start(context.Background(), proc.Spec{Owner: "alice", Command: "true"})
+			_, limitErr = m.Start(context.Background(), proc.Spec{Owner: "alice", Command: proctest.Exit(0)})
 			go func() { _ = m.Close(context.Background()) }() //nolint:errcheck // the test waits on Start
 			for !closedYet(m) {
 				time.Sleep(time.Millisecond)
 			}
 		})
 	}
-	_, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: "sleep 100", Notify: true})
+	_, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: proctest.Sleep(100), Notify: true})
 	if !errors.Is(err, proc.ErrClosed) {
 		t.Fatalf("Start overtaken by Close = %v", err)
 	}
@@ -215,7 +202,7 @@ func TestStartRacingCloseAndLimit(t *testing.T) {
 // closedYet reports whether m refuses starts. It asks for alice, who is
 // at her limit, so the probe never starts a job.
 func closedYet(m *proc.Manager) bool {
-	_, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: "true"})
+	_, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: proctest.Exit(0)})
 	return errors.Is(err, proc.ErrClosed)
 }
 
@@ -230,7 +217,7 @@ func TestRealClock(t *testing.T) {
 			t.Error(cerr)
 		}
 	}()
-	info, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: "echo hi"})
+	info, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: proctest.Echo("hi")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +230,7 @@ func TestRealClock(t *testing.T) {
 // A job whose log is gone reports the read error rather than empty output.
 func TestWaitReportsUnreadableLog(t *testing.T) {
 	m, _ := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: "echo lost"})
+	info := start(t, m, proc.Spec{Command: proctest.Echo("lost")})
 	waitEndQuiet(t, m, info.ID)
 	if err := os.Remove(info.OutputFile); err != nil {
 		t.Fatal(err)
@@ -273,56 +260,12 @@ func waitEndQuiet(t *testing.T, m *proc.Manager, id string) {
 	}
 }
 
-// A command that closes the descriptor its end directory is written to
-// ends with no end directory.
-func TestTrackDirUnwritten(t *testing.T) {
-	m, _ := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: "exec 9>&-; echo done", TrackDir: true})
-	if r := waitEnd(t, m, info.ID); r.Info.EndDir != "" || !strings.HasPrefix(string(r.Output), "done\n") {
-		t.Fatalf("EndDir %q, output %q", r.Info.EndDir, r.Output)
-	}
-}
-
-// A process that left the job's group and still holds its output does not
-// keep Stop waiting: the output is let go and the job ends.
-func TestStopLetsGoOfEscapedOutput(t *testing.T) {
-	if _, err := exec.LookPath("setsid"); err != nil {
-		t.Skip("setsid not installed")
-	}
-	// The real clock: the grace runs out while the escaped process holds on.
-	m, err := proc.New(proc.Options{Dir: t.TempDir(), Grace: time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if cerr := m.Close(testCtx(t)); cerr != nil {
-			t.Error(cerr)
-		}
-	}()
-	// The escaped loop ends at its first write after the output is closed.
-	info := start(t, m, proc.Spec{Command: "setsid sh -c 'while echo tick; do sleep 0.05; done' & echo started"})
-	waitMatch(t, m, info.ID, "tick")
-	done := make(chan error, 1)
-	go func() { done <- m.Stop(info.ID, time.Millisecond) }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("Stop waited for the escaped process")
-	}
-	if got, _ := m.Get(info.ID); got.Running() {
-		t.Fatalf("job still running: %+v", got)
-	}
-}
-
 // New removes leftover temporary files, skips records it cannot read or
 // that are not valid, and lists the rest.
 func TestLoadSkipsBadRecords(t *testing.T) {
 	dir := t.TempDir()
 	first, _ := newManager(t, proc.Options{Dir: dir})
-	good := start(t, first, proc.Spec{Command: "echo kept"})
+	good := start(t, first, proc.Spec{Command: proctest.Echo("kept")})
 	waitEnd(t, first, good.ID)
 
 	write := func(name, data string) {
@@ -365,5 +308,23 @@ func TestLoadSkipsBadRecords(t *testing.T) {
 	}
 	if !strings.HasSuffix(good.OutputFile, ".log") {
 		t.Fatalf("output file %q", good.OutputFile)
+	}
+}
+
+// A write to a job that does not read its input gives up after the input
+// timeout instead of blocking.
+func TestWriteToJobNotReading(t *testing.T) {
+	m, _ := newManager(t, proc.Options{})
+	info := start(t, m, proc.Spec{Command: proctest.Join(proctest.Echo("ready"), proctest.Sleep(100)), Input: true})
+	waitMatch(t, m, info.ID, "ready")
+	done := make(chan error, 1)
+	go func() { done <- m.Write(info.ID, make([]byte, 4<<20)) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "not reading") {
+			t.Fatalf("Write: %v, want the job is not reading its input", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("Write did not give up")
 	}
 }

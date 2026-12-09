@@ -22,7 +22,9 @@ const cliFailure = "alice's prompt leaked"
 // exits 1.
 func failClaude(t *testing.T, p *ClaudeCliProvider) {
 	t.Helper()
-	p.command = createMockCLI(t, "", cliFailure, 1)
+	cli := createMockCLI(t, "", cliFailure, 1)
+	p.command = cli.command
+	p.env = cli.env
 	if _, err := p.Chat(context.Background(), testID, []Message{{Role: "user", Content: "hello"}}, nil, "", nil); err == nil {
 		t.Fatal("Chat succeeded, want the CLI's failure")
 	}
@@ -94,7 +96,9 @@ func TestLogging_SettersRaceWithCalls(t *testing.T) {
 	// running; run under -race.
 	logs := &launchtest.Logs{}
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = createMockCLI(t, "", cliFailure, 1)
+	cli := createMockCLI(t, "", cliFailure, 1)
+	p.command = cli.command
+	p.env = cli.env
 
 	var wg sync.WaitGroup
 	wg.Add(2)

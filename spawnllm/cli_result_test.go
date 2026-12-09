@@ -8,8 +8,8 @@ package spawnllm
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -31,14 +31,14 @@ func finishedRun(stdout, stderr string) *cliRun {
 }
 
 // exitError returns the *exec.ExitError of a process that exited with code.
-func exitError(t *testing.T, code string) error {
+func exitError(t *testing.T, code int) error {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("needs /bin/sh")
-	}
-	err := exec.Command("/bin/sh", "-c", "exit "+code).Run()
+	cli := newFakeCLI(t, fakeCLISpec{Exit: code})
+	cmd := exec.Command(cli.command) //nolint:gosec // the test binary itself
+	cmd.Env = append(os.Environ(), fakeCLIEnv+"="+cli.env[fakeCLIEnv])
+	err := cmd.Run()
 	if _, ok := errors.AsType[*exec.ExitError](err); !ok {
-		t.Fatalf("exit %s: err = %v, want an *exec.ExitError", code, err)
+		t.Fatalf("exit %d: err = %v, want an *exec.ExitError", code, err)
 	}
 	return err
 }
@@ -65,7 +65,7 @@ func TestJSONCLIResult_NonZeroExitWithValidContentSucceeds(t *testing.T) {
 	c := &jsonCLICall{label: "alice", model: "m", logging: &logging{}, parse: reportedParse("the answer", nil)}
 	c.logging.SetLogger(logs.Logger())
 
-	resp, err := jsonCLIResult(context.Background(), c, 42, finishedRun(`{"ok":true}`, ""), exitError(t, "3"))
+	resp, err := jsonCLIResult(context.Background(), c, 42, finishedRun(`{"ok":true}`, ""), exitError(t, 3))
 	if err != nil {
 		t.Fatalf("err = %v, want nil: a usable answer wins over the exit code", err)
 	}
@@ -169,7 +169,7 @@ func TestJSONCLIResult_FailureLogsContentOnlyWhenAllowed(t *testing.T) {
 		c.logging.SetLogContent(allowed)
 
 		ctx := WithAgentID(context.Background(), "agent-bob")
-		if _, err := jsonCLIResult(ctx, c, 0, finishedRun("out", "err"), exitError(t, "2")); err == nil {
+		if _, err := jsonCLIResult(ctx, c, 0, finishedRun("out", "err"), exitError(t, 2)); err == nil {
 			t.Fatalf("allowed=%v: err = nil, want the CLI's failure", allowed)
 		}
 

@@ -9,12 +9,10 @@ package proc_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,92 +24,9 @@ import (
 	"go.bison9.com/agent/toolbox/shell/proc"
 )
 
-// testCtx bounds a blocking call in real time, so a broken test fails
-// instead of hanging.
-func testCtx(t *testing.T) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	t.Cleanup(cancel)
-	return ctx
-}
-
-// newManager returns a manager on the real clock: on Windows a stop ends a
-// job at once, so no grace has to pass.
-func newManager(t *testing.T) *proc.Manager {
-	t.Helper()
-	m, err := proc.New(proc.Options{Dir: t.TempDir()})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := m.Close(testCtx(t)); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-	return m
-}
-
-func start(t *testing.T, m *proc.Manager, spec proc.Spec) proc.Info {
-	t.Helper()
-	if spec.Owner == "" {
-		spec.Owner = "alice"
-	}
-	info, err := m.Start(context.Background(), spec)
-	if err != nil {
-		t.Fatalf("Start(%q): %v", spec.Command, err)
-	}
-	return info
-}
-
-// waitEnd waits for the job to end and returns the result.
-func waitEnd(t *testing.T, m *proc.Manager, id string) proc.WaitResult {
-	t.Helper()
-	r, err := m.Wait(testCtx(t), id, proc.Until{})
-	if err != nil {
-		t.Fatalf("Wait(%s): %v", id, err)
-	}
-	if r.Reason != proc.ReasonEnded {
-		t.Fatalf("Wait(%s) reason = %s, want ended", id, r.Reason)
-	}
-	return r
-}
-
-func waitMatch(t *testing.T, m *proc.Manager, id, pattern string) proc.WaitResult {
-	t.Helper()
-	r, err := m.Wait(testCtx(t), id, proc.Until{Match: regexp.MustCompile(pattern)})
-	if err != nil {
-		t.Fatalf("Wait(%s, %q): %v", id, pattern, err)
-	}
-	if r.Reason != proc.ReasonMatch {
-		t.Fatalf("Wait(%s, %q) reason = %s, output %q", id, pattern, r.Reason, r.Output)
-	}
-	return r
-}
-
-// sameDir reports whether a and b name the same directory (a temporary
-// directory may be given in its short 8.3 form).
-func sameDir(t *testing.T, a, b string) bool {
-	t.Helper()
-	sa, err := os.Stat(a)
-	if err != nil {
-		return false
-	}
-	sb, err := os.Stat(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return os.SameFile(sa, sb)
-}
-
-// encodedCommand returns script as a PowerShell -EncodedCommand argument,
-// so it can be nested without quoting.
-func encodedCommand(script string) string {
-	var buf bytes.Buffer
-	for _, u := range utf16.Encode([]rune(script)) {
-		binary.Write(&buf, binary.LittleEndian, u) //nolint:errcheck // a bytes.Buffer does not fail
-	}
-	return base64.StdEncoding.EncodeToString(buf.Bytes())
-}
+// Tests of what only Windows has: job objects, which take nested children
+// with them, and the PowerShell exit handler that records the end
+// directory.
 
 // processGone reports whether pid has ended, waiting up to five seconds.
 func processGone(t *testing.T, pid int) bool {
@@ -128,13 +43,23 @@ func processGone(t *testing.T, pid int) bool {
 	return ev == windows.WAIT_OBJECT_0
 }
 
-func TestWindowsJobExitCode(t *testing.T) {
-	m := newManager(t)
-	info := start(t, m, proc.Spec{Command: "echo hi; exit 4"})
-	r := waitEnd(t, m, info.ID)
-	if r.Info.State != proc.StateExited || r.Info.ExitCode != 4 || r.Info.Signal != "" || !strings.Contains(string(r.Output), "hi") {
-		t.Fatalf("state %s code %d signal %q output %q", r.Info.State, r.Info.ExitCode, r.Info.Signal, r.Output)
+// wantTerminated checks that a stopped job was ended by terminating its job
+// object: Windows has no signals, and the processes exit with code 1.
+func wantTerminated(t *testing.T, got proc.Info) {
+	t.Helper()
+	if got.Signal != "" || got.ExitCode != 1 {
+		t.Fatalf("after stop: signal %q code %d, want no signal and code 1", got.Signal, got.ExitCode)
 	}
+}
+
+// encodedCommand returns script as a PowerShell -EncodedCommand argument,
+// so it can be nested without quoting.
+func encodedCommand(script string) string {
+	var buf bytes.Buffer
+	for _, u := range utf16.Encode([]rune(script)) {
+		binary.Write(&buf, binary.LittleEndian, u) //nolint:errcheck // a bytes.Buffer does not fail
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
 // A stop ends the whole job object, grandchildren included.
@@ -142,7 +67,7 @@ func TestWindowsStopEndsGrandchild(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
 	inner := encodedCommand("(Start-Process ping.exe -ArgumentList '-n 100 127.0.0.1' -PassThru -NoNewWindow).Id | " +
 		"Set-Content -Path $env:GRANDCHILD_PID_FILE; Start-Sleep 100")
-	m := newManager(t)
+	m, _ := newManager(t, proc.Options{})
 	info := start(t, m, proc.Spec{
 		Command: "Start-Process powershell -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','" + inner + "' -NoNewWindow; " +
 			"echo started; Start-Sleep 100",
@@ -176,6 +101,10 @@ func TestWindowsStopEndsGrandchild(t *testing.T) {
 	}
 }
 
+// PowerShell's exit handler records the end directory when the command
+// runs to its end, and when an error in it does not end it (PowerShell goes
+// on to the next statement). Ending with exit N is in the shared
+// TestTrackDirRecordsWhereCommandEnded.
 func TestWindowsTrackDir(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -184,7 +113,6 @@ func TestWindowsTrackDir(t *testing.T) {
 		wantOut  string
 	}{
 		{name: "cd", command: "cd sub; echo here", wantCode: 0, wantOut: "here"},
-		{name: "exit N", command: "cd sub; echo here; exit 3", wantCode: 3, wantOut: "here"},
 		{name: "error mid-command", command: "cd sub; 1/0; echo after", wantCode: 0, wantOut: "after"},
 	}
 	for _, tt := range tests {
@@ -194,30 +122,12 @@ func TestWindowsTrackDir(t *testing.T) {
 			if err := os.Mkdir(sub, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			m := newManager(t)
+			m, _ := newManager(t, proc.Options{})
 			info := start(t, m, proc.Spec{Command: tt.command, Dir: work, TrackDir: true})
 			r := waitEnd(t, m, info.ID)
 			if !sameDir(t, r.Info.EndDir, sub) || r.Info.ExitCode != tt.wantCode || !strings.Contains(string(r.Output), tt.wantOut) {
 				t.Fatalf("EndDir %q (want %q) code %d (want %d) output %q", r.Info.EndDir, sub, r.Info.ExitCode, tt.wantCode, r.Output)
 			}
 		})
-	}
-}
-
-// A write to a job that does not read its input gives up after the input
-// timeout instead of blocking.
-func TestWindowsWriteToJobNotReading(t *testing.T) {
-	m := newManager(t)
-	info := start(t, m, proc.Spec{Command: "echo ready; Start-Sleep 100", Input: true})
-	waitMatch(t, m, info.ID, "ready")
-	done := make(chan error, 1)
-	go func() { done <- m.Write(info.ID, make([]byte, 4<<20)) }()
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "not reading") {
-			t.Fatalf("Write: %v, want the job is not reading its input", err)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("Write did not give up")
 	}
 }

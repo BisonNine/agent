@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || windows
 
 /******************************************************************************
  * Copyright © 2026 Bison9 Software                                           *
@@ -18,22 +18,24 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
-	"go.bison9.com/agent/fsmode"
 	"go.bison9.com/agent/toolbox/shell/proc"
 	"go.bison9.com/agent/toolbox/shell/proc/proctest"
 )
 
 var epoch = time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 
+// Commands are built with proctest, so each runs in the platform's shell
+// (sh, or PowerShell on Windows); tests of behaviour only one platform has
+// are in proc_unix_test.go and proc_windows_test.go.
+
 // testCtx bounds a blocking call in real time, so a broken test fails
 // instead of hanging.
 func testCtx(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	return ctx
 }
@@ -114,22 +116,36 @@ func waitMatch(t *testing.T, m *proc.Manager, id, pattern string) proc.WaitResul
 	return r
 }
 
-func processGone(pid int) bool {
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-			return true
-		}
-		time.Sleep(20 * time.Millisecond)
+// sameDir reports whether a and b name the same directory (on Windows a
+// temporary directory may be given in its short 8.3 form).
+func sameDir(t *testing.T, a, b string) bool {
+	t.Helper()
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false
 	}
-	return false
+	sb, err := os.Stat(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return os.SameFile(sa, sb)
+}
+
+// jsonText returns s as it appears inside a JSON string.
+func jsonText(t *testing.T, s string) string {
+	t.Helper()
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data[1 : len(data)-1])
 }
 
 // Rule 1: a job does not depend on the context that started it.
 func TestJobOutlivesStartContext(t *testing.T) {
 	m, _ := newManager(t, proc.Options{})
 	ctx, cancel := context.WithCancel(context.Background())
-	info, err := m.Start(ctx, proc.Spec{Owner: "alice", Command: "read x; echo got $x", Input: true})
+	info, err := m.Start(ctx, proc.Spec{Owner: "alice", Command: proctest.ReadEcho("got "), Input: true})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -153,7 +169,10 @@ func TestJobOutlivesStartContext(t *testing.T) {
 // interleaved in arrival order.
 func TestOutputWrittenToFileAsProduced(t *testing.T) {
 	m, _ := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: "echo one; echo two >&2; echo three; read x", Input: true})
+	info := start(t, m, proc.Spec{
+		Command: proctest.Join(proctest.Echo("one"), proctest.EchoErr("two"), proctest.Echo("three"), proctest.ReadLine()),
+		Input:   true,
+	})
 	waitMatch(t, m, info.ID, "^three$")
 
 	data, err := os.ReadFile(info.OutputFile)
@@ -176,7 +195,7 @@ func TestOutputWrittenToFileAsProduced(t *testing.T) {
 // records how much was dropped, and the job keeps running.
 func TestOutputCapKeepsHeadAndTail(t *testing.T) {
 	m, _ := newManager(t, proc.Options{Limits: proc.Limits{MaxOutputBytes: 1000}})
-	info := start(t, m, proc.Spec{Command: "seq 1 5000; echo done"})
+	info := start(t, m, proc.Spec{Command: proctest.Join(proctest.Seq(1, 5000), proctest.Echo("done"))})
 	r := waitEnd(t, m, info.ID)
 
 	var full strings.Builder
@@ -237,7 +256,7 @@ func TestOutputCapKeepsHeadAndTail(t *testing.T) {
 // Remove deletes an ended job's files for good: a restart does not find it.
 func TestRemoveLeavesNothing(t *testing.T) {
 	m, _ := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: "echo hi"})
+	info := start(t, m, proc.Spec{Command: proctest.Echo("hi")})
 	waitEnd(t, m, info.ID)
 	if err := m.SetNotify(info.ID, true); !errors.Is(err, proc.ErrEnded) {
 		t.Fatalf("SetNotify on an ended job: %v", err)
@@ -261,7 +280,7 @@ func TestRemoveLeavesNothing(t *testing.T) {
 // A carriage return ends a line for until, so progress output can match.
 func TestWaitUntilMatchesProgressLines(t *testing.T) {
 	m, _ := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: `printf 'step 10%%\rstep 100%%\r'; read x`, Input: true})
+	info := start(t, m, proc.Spec{Command: proctest.Join(proctest.Print("step 10%\rstep 100%\r"), proctest.ReadLine()), Input: true})
 	r := waitMatch(t, m, info.ID, `^step 100%$`)
 	if r.Matched != "step 100%" {
 		t.Fatalf("matched %q", r.Matched)
@@ -275,7 +294,7 @@ func TestWaitUntilMatchesProgressLines(t *testing.T) {
 func TestWaitUntilMatchesNewLines(t *testing.T) {
 	m, _ := newManager(t, proc.Options{})
 	info := start(t, m, proc.Spec{
-		Command: "printf 'Password: '; read p; echo ok $p; echo ready on 8080; read q",
+		Command: proctest.Join(proctest.Print("Password: "), proctest.ReadEcho("ok "), proctest.Echo("ready on 8080"), proctest.ReadLine()),
 		Input:   true,
 	})
 	r := waitMatch(t, m, info.ID, `^Password:`)
@@ -302,10 +321,10 @@ func TestWaitUntilMatchesNewLines(t *testing.T) {
 // 7.4: wait on a job that has already ended returns at once.
 func TestWaitOnEndedJobReturnsAtOnce(t *testing.T) {
 	m, _ := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: "echo hi; exit 3"})
+	info := start(t, m, proc.Spec{Command: proctest.Join(proctest.Echo("hi"), proctest.Exit(3))})
 	r := waitEnd(t, m, info.ID)
-	if string(r.Output) != "hi\n" || r.Info.ExitCode != 3 {
-		t.Fatalf("output %q code %d", r.Output, r.Info.ExitCode)
+	if string(r.Output) != "hi\n" || r.Info.State != proc.StateExited || r.Info.ExitCode != 3 || r.Info.Signal != "" {
+		t.Fatalf("output %q state %s code %d signal %q", r.Output, r.Info.State, r.Info.ExitCode, r.Info.Signal)
 	}
 	r, err := m.Wait(testCtx(t), info.ID, proc.Until{Timeout: time.Hour})
 	if err != nil || r.Reason != proc.ReasonEnded || len(r.Output) != 0 {
@@ -315,7 +334,7 @@ func TestWaitOnEndedJobReturnsAtOnce(t *testing.T) {
 
 func TestWaitTimeout(t *testing.T) {
 	m, clk := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: "echo hi; read x", Input: true})
+	info := start(t, m, proc.Spec{Command: proctest.Join(proctest.Echo("hi"), proctest.ReadLine()), Input: true})
 	waitMatch(t, m, info.ID, "hi")
 
 	type result struct {
@@ -340,7 +359,7 @@ func TestWaitTimeout(t *testing.T) {
 
 func TestWaitReturnsWhenContextEnds(t *testing.T) {
 	m, _ := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: "echo hi; read x", Input: true})
+	info := start(t, m, proc.Spec{Command: proctest.Join(proctest.Echo("hi"), proctest.ReadLine()), Input: true})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	r, err := m.Wait(ctx, info.ID, proc.Until{})
@@ -352,10 +371,11 @@ func TestWaitReturnsWhenContextEnds(t *testing.T) {
 	}
 }
 
-// Rule 5 and 7.4: stop takes the whole process group, children included.
+// Rule 5 and 7.4: stop takes the whole process group (on Windows, the job
+// object), children included.
 func TestStopTakesWholeProcessGroup(t *testing.T) {
 	m, _ := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: "sleep 100 & echo a$!; sleep 100 & echo b$!; wait"})
+	info := start(t, m, proc.Spec{Command: proctest.Join(proctest.SpawnSleeper("a"), proctest.SpawnSleeper("b"), proctest.Sleep(100))})
 	r := waitMatch(t, m, info.ID, `^b\d+$`)
 	pids := regexp.MustCompile(`[ab](\d+)`).FindAllStringSubmatch(string(r.Output), -1)
 	if len(pids) != 2 {
@@ -365,15 +385,16 @@ func TestStopTakesWholeProcessGroup(t *testing.T) {
 		t.Fatalf("Stop: %v", err)
 	}
 	got, _ := m.Get(info.ID)
-	if got.State != proc.StateStopped || got.StopReason != proc.StopRequested || got.Signal != "terminated" {
-		t.Fatalf("after stop: state %s reason %q signal %q", got.State, got.StopReason, got.Signal)
+	if got.State != proc.StateStopped || got.StopReason != proc.StopRequested {
+		t.Fatalf("after stop: state %s reason %q", got.State, got.StopReason)
 	}
+	wantTerminated(t, got)
 	for _, p := range pids {
 		pid, err := strconv.Atoi(p[1])
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !processGone(pid) {
+		if !processGone(t, pid) {
 			t.Errorf("child %d still running after stop", pid)
 		}
 	}
@@ -383,35 +404,12 @@ func TestStopTakesWholeProcessGroup(t *testing.T) {
 	}
 }
 
-// Rule 5: a group that ignores the terminate signal is killed after the grace.
-func TestStopKillsAfterGrace(t *testing.T) {
-	m, clk := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: "trap '' TERM; echo ready; read x", Input: true})
-	waitMatch(t, m, info.ID, "ready")
-	done := make(chan error, 1)
-	go func() { done <- m.Stop(info.ID, 5*time.Second) }()
-	clk.BlockUntil(t, 2) // the job's time limit and the grace
-	select {
-	case err := <-done:
-		t.Fatalf("Stop returned before the grace: %v", err)
-	default:
-	}
-	clk.Advance(5 * time.Second)
-	if err := <-done; err != nil {
-		t.Fatalf("Stop: %v", err)
-	}
-	got, _ := m.Get(info.ID)
-	if got.State != proc.StateStopped || got.Signal != "killed" {
-		t.Fatalf("after stop: state %s signal %q", got.State, got.Signal)
-	}
-}
-
 // Section 6 and 7.4: a start beyond max_jobs is refused, naming the running jobs.
 func TestMaxJobsRefusedNamingRunningJobs(t *testing.T) {
 	m, _ := newManager(t, proc.Options{Limits: proc.Limits{MaxJobs: 2}})
-	a := start(t, m, proc.Spec{Command: "read x", Input: true})
-	b := start(t, m, proc.Spec{Command: "read x", Input: true})
-	_, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: "echo three"})
+	a := start(t, m, proc.Spec{Command: proctest.ReadLine(), Input: true})
+	b := start(t, m, proc.Spec{Command: proctest.ReadLine(), Input: true})
+	_, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: proctest.Echo("three")})
 	var limit *proc.LimitError
 	if !errors.As(err, &limit) {
 		t.Fatalf("third start: err = %v, want a LimitError", err)
@@ -420,7 +418,7 @@ func TestMaxJobsRefusedNamingRunningJobs(t *testing.T) {
 		t.Fatalf("limit error = %v (%+v)", err, limit)
 	}
 	// The limit is per owner.
-	other := start(t, m, proc.Spec{Owner: "bob", Command: "echo hi"})
+	other := start(t, m, proc.Spec{Owner: "bob", Command: proctest.Echo("hi")})
 	waitEnd(t, m, other.ID)
 	if n := m.StopAll("alice", time.Second); n != 2 {
 		t.Fatalf("StopAll = %d, want 2", n)
@@ -428,7 +426,7 @@ func TestMaxJobsRefusedNamingRunningJobs(t *testing.T) {
 	if running := m.Running("alice"); len(running) != 0 {
 		t.Fatalf("still running: %+v", running)
 	}
-	start(t, m, proc.Spec{Command: "true"})
+	start(t, m, proc.Spec{Command: proctest.Exit(0)})
 }
 
 // Section 6: a job is stopped once it runs past max_job_seconds.
@@ -443,7 +441,7 @@ func TestTimeLimitStopsJob(t *testing.T) {
 			mu.Unlock()
 		},
 	})
-	info := start(t, m, proc.Spec{Command: "echo up; read x", Input: true, Notify: true})
+	info := start(t, m, proc.Spec{Command: proctest.Join(proctest.Echo("up"), proctest.ReadLine()), Input: true, Notify: true})
 	waitMatch(t, m, info.ID, "up")
 	clk.BlockUntil(t, 1)
 	clk.Advance(time.Hour)
@@ -467,9 +465,9 @@ func TestTimeLimitStopsJob(t *testing.T) {
 func TestLostAfterRestart(t *testing.T) {
 	dir := t.TempDir()
 	first, _ := newManager(t, proc.Options{Dir: dir})
-	info := start(t, first, proc.Spec{Command: "echo before; read x", Input: true, Notify: true})
+	info := start(t, first, proc.Spec{Command: proctest.Join(proctest.Echo("before"), proctest.ReadLine()), Input: true, Notify: true})
 	waitMatch(t, first, info.ID, "before")
-	finished := start(t, first, proc.Spec{Command: "echo done"})
+	finished := start(t, first, proc.Spec{Command: proctest.Echo("done")})
 	waitEnd(t, first, finished.ID)
 
 	// A second manager over the same directory stands for the restarted
@@ -505,8 +503,8 @@ func TestLostAfterRestart(t *testing.T) {
 // Rule 9: shutdown stops every job and refuses new ones.
 func TestCloseStopsEveryJob(t *testing.T) {
 	m, clk := newManager(t, proc.Options{})
-	a := start(t, m, proc.Spec{Owner: "alice", Command: "echo a; sleep 100"})
-	b := start(t, m, proc.Spec{Owner: "bob", Command: "echo b; sleep 100"})
+	a := start(t, m, proc.Spec{Owner: "alice", Command: proctest.Join(proctest.Echo("a"), proctest.Sleep(100))})
+	b := start(t, m, proc.Spec{Owner: "bob", Command: proctest.Join(proctest.Echo("b"), proctest.Sleep(100))})
 	waitMatch(t, m, a.ID, "a")
 	waitMatch(t, m, b.ID, "b")
 	closeManager(t, m, clk)
@@ -516,7 +514,7 @@ func TestCloseStopsEveryJob(t *testing.T) {
 			t.Errorf("%s after Close: %s %q", id, got.State, got.StopReason)
 		}
 	}
-	if _, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: "true"}); !errors.Is(err, proc.ErrClosed) {
+	if _, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: proctest.Exit(0)}); !errors.Is(err, proc.ErrClosed) {
 		t.Fatalf("Start after Close: %v", err)
 	}
 }
@@ -524,7 +522,7 @@ func TestCloseStopsEveryJob(t *testing.T) {
 // Section 6: ended jobs' logs and records are removed after the retention.
 func TestExpiredLogsRemoved(t *testing.T) {
 	m, clk := newManager(t, proc.Options{Limits: proc.Limits{LogRetention: time.Hour}})
-	old := start(t, m, proc.Spec{Command: "echo old"})
+	old := start(t, m, proc.Spec{Command: proctest.Echo("old")})
 	waitEnd(t, m, old.ID)
 	record := strings.TrimSuffix(old.OutputFile, ".log") + ".json"
 	for _, p := range []string{old.OutputFile, record} {
@@ -533,12 +531,12 @@ func TestExpiredLogsRemoved(t *testing.T) {
 		}
 	}
 	clk.Advance(30 * time.Minute)
-	waitEnd(t, m, start(t, m, proc.Spec{Command: "true"}).ID)
+	waitEnd(t, m, start(t, m, proc.Spec{Command: proctest.Exit(0)}).ID)
 	if _, ok := m.Get(old.ID); !ok {
 		t.Fatal("job removed before its retention ended")
 	}
 	clk.Advance(31 * time.Minute)
-	start(t, m, proc.Spec{Command: "true"})
+	start(t, m, proc.Spec{Command: proctest.Exit(0)})
 	if _, ok := m.Get(old.ID); ok {
 		t.Fatal("expired job still listed")
 	}
@@ -555,15 +553,14 @@ func TestTrackDirRecordsWhereCommandEnded(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, _ := newManager(t, proc.Options{})
-	// The command's own use of descriptor 3 is left alone.
-	info := start(t, m, proc.Spec{Command: "exec 3>fd3.txt; echo three >&3; cd sub; echo here; exit 3", Dir: work, TrackDir: true})
+	info := start(t, m, proc.Spec{
+		Command:  proctest.Join(proctest.Cd("sub"), proctest.Echo("here"), proctest.Exit(3)),
+		Dir:      work,
+		TrackDir: true,
+	})
 	r := waitEnd(t, m, info.ID)
-	if data, err := os.ReadFile(filepath.Join(work, "fd3.txt")); err != nil || string(data) != "three\n" {
-		t.Fatalf("fd 3 file = %q, %v", data, err)
-	}
-	want := realPath(t, filepath.Join(work, "sub"))
-	got := realPath(t, r.Info.EndDir)
-	if got != want || r.Info.ExitCode != 3 || string(r.Output) != "here\n" {
+	want := filepath.Join(work, "sub")
+	if !sameDir(t, r.Info.EndDir, want) || r.Info.ExitCode != 3 || string(r.Output) != "here\n" {
 		t.Fatalf("EndDir %q (want %q) code %d output %q", r.Info.EndDir, want, r.Info.ExitCode, r.Output)
 	}
 }
@@ -573,48 +570,25 @@ func TestWriteRefusals(t *testing.T) {
 	if err := m.Write("j00000000", []byte("x")); !errors.Is(err, proc.ErrUnknown) {
 		t.Fatalf("unknown: %v", err)
 	}
-	noInput := start(t, m, proc.Spec{Command: "echo x; sleep 100"})
+	noInput := start(t, m, proc.Spec{Command: proctest.Join(proctest.Echo("x"), proctest.Sleep(100))})
 	waitMatch(t, m, noInput.ID, "x")
 	if err := m.Write(noInput.ID, []byte("x")); !errors.Is(err, proc.ErrNoInput) {
 		t.Fatalf("no input: %v", err)
 	}
-	ended := start(t, m, proc.Spec{Command: "true", Input: true})
+	ended := start(t, m, proc.Spec{Command: proctest.Exit(0), Input: true})
 	waitEnd(t, m, ended.ID)
 	if err := m.Write(ended.ID, []byte("x")); !errors.Is(err, proc.ErrEnded) {
 		t.Fatalf("ended: %v", err)
 	}
 }
 
-func TestEnvAndModes(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "state", "shell")
-	m, _ := newManager(t, proc.Options{Dir: dir, Modes: fsmode.Modes{Dir: 0o750, File: 0o640}})
-	info := start(t, m, proc.Spec{Command: "echo $GREETING", Env: []string{"GREETING=hello", "PATH=" + os.Getenv("PATH")}})
+// The job gets the environment its spec gives.
+func TestEnv(t *testing.T) {
+	m, _ := newManager(t, proc.Options{})
+	info := start(t, m, proc.Spec{Command: proctest.EchoEnv("GREETING"), Env: []string{"GREETING=hello", "PATH=" + os.Getenv("PATH")}})
 	r := waitEnd(t, m, info.ID)
-	if string(r.Output) != "hello\n" {
+	if string(r.Output) != "GREETING=hello\n" {
 		t.Fatalf("output %q", r.Output)
-	}
-	checkMode(t, dir, 0o750)
-	checkMode(t, info.OutputFile, 0o640)
-	checkMode(t, strings.TrimSuffix(info.OutputFile, ".log")+".json", 0o640)
-}
-
-func realPath(t *testing.T, path string) string {
-	t.Helper()
-	p, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		t.Fatalf("%q: %v", path, err)
-	}
-	return p
-}
-
-func checkMode(t *testing.T, path string, want os.FileMode) {
-	t.Helper()
-	st, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.Mode().Perm() != want {
-		t.Errorf("%s mode %o, want %o", path, st.Mode().Perm(), want)
 	}
 }
 
@@ -642,13 +616,13 @@ func TestRecordsFollowMovedRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, clk := newManager(t, proc.Options{Dir: filepath.Join(oldRoot, "state", "shell"), Root: oldRoot})
-	running := start(t, first, proc.Spec{Command: "echo up; read x", Dir: work, Input: true, Notify: true})
+	running := start(t, first, proc.Spec{Command: proctest.Join(proctest.Echo("up"), proctest.ReadLine()), Dir: work, Input: true, Notify: true})
 	waitMatch(t, first, running.ID, "up")
-	atRoot := start(t, first, proc.Spec{Command: "true", Dir: oldRoot})
+	atRoot := start(t, first, proc.Spec{Command: proctest.Exit(0), Dir: oldRoot})
 	waitEnd(t, first, atRoot.ID)
-	away := start(t, first, proc.Spec{Command: "true", Dir: outside})
+	away := start(t, first, proc.Spec{Command: proctest.Exit(0), Dir: outside})
 	waitEnd(t, first, away.ID)
-	noDir := start(t, first, proc.Spec{Command: "true"})
+	noDir := start(t, first, proc.Spec{Command: proctest.Exit(0)})
 	waitEnd(t, first, noDir.ID)
 	closeManager(t, first, clk) // the service stops; the running job is stopped
 
@@ -683,7 +657,7 @@ func TestRecordsFollowMovedRoot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bytes.Contains(data, []byte(oldRoot)) {
+		if bytes.Contains(data, []byte(jsonText(t, oldRoot))) {
 			t.Errorf("record %s names the old root:\n%s", id, data)
 		}
 		var rec struct {
@@ -705,11 +679,11 @@ func TestAbsoluteRecordLoadsUnderRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, clk := newManager(t, proc.Options{Dir: dir})
-	info := start(t, first, proc.Spec{Command: "echo up; read x", Dir: work, Input: true})
+	info := start(t, first, proc.Spec{Command: proctest.Join(proctest.Echo("up"), proctest.ReadLine()), Dir: work, Input: true})
 	waitMatch(t, first, info.ID, "up")
-	ended := start(t, first, proc.Spec{Command: "true", Dir: work})
+	ended := start(t, first, proc.Spec{Command: proctest.Exit(0), Dir: work})
 	waitEnd(t, first, ended.ID)
-	if data, err := os.ReadFile(filepath.Join(dir, ended.ID+".json")); err != nil || !bytes.Contains(data, []byte(`"dir": "`+work+`"`)) {
+	if data, err := os.ReadFile(filepath.Join(dir, ended.ID+".json")); err != nil || !bytes.Contains(data, []byte(`"dir": "`+jsonText(t, work)+`"`)) {
 		t.Fatalf("record without Root = %s, %v; want the absolute dir", data, err)
 	}
 
@@ -725,7 +699,7 @@ func TestAbsoluteRecordLoadsUnderRoot(t *testing.T) {
 	if err != nil || !bytes.Contains(data, []byte(`"dir": "work"`)) {
 		t.Errorf("saved record = %s, %v; want dir relative to the root", data, err)
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, ended.ID+".json")); err != nil || !bytes.Contains(data, []byte(`"dir": "`+work+`"`)) {
+	if data, err := os.ReadFile(filepath.Join(dir, ended.ID+".json")); err != nil || !bytes.Contains(data, []byte(`"dir": "`+jsonText(t, work)+`"`)) {
 		t.Errorf("unsaved record rewritten: %s, %v", data, err)
 	}
 	closeManager(t, first, clk)

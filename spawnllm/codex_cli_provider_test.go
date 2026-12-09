@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -379,10 +378,11 @@ func TestCodexCliProvider_GetDefaultModel(t *testing.T) {
 // (see TestMain).
 func mockCodexCLI(t *testing.T, events []string) *CodexCliProvider {
 	t.Helper()
+	cli := newFakeCLI(t, fakeCLISpec{Stdout: eventLines(events...)})
 	return &CodexCliProvider{
-		command:   os.Args[0],
+		command:   cli.command,
 		workspace: "",
-		env:       mockCodexEnv(events, ""),
+		env:       cli.env,
 	}
 }
 
@@ -433,16 +433,16 @@ func TestCodexCliProvider_MockCLI_Error(t *testing.T) {
 
 func TestCodexCliProvider_MockCLI_WithModel(t *testing.T) {
 	// Mock CLI that records its args to verify model flag is passed
-	tmpDir := t.TempDir()
 	workspaceDir := t.TempDir()
+	cli := newFakeCLI(t, fakeCLISpec{Stdout: eventLines(
+		`{"type":"item.completed","item":{"id":"1","type":"agent_message","text":"ok"}}`,
+		`{"type":"turn.completed"}`,
+	)})
 	p := &CodexCliProvider{
-		command:   os.Args[0],
+		command:   cli.command,
 		workspace: workspaceDir,
 		extraArgs: []string{"--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check"},
-		env: mockCodexEnv([]string{
-			`{"type":"item.completed","item":{"id":"1","type":"agent_message","text":"ok"}}`,
-			`{"type":"turn.completed"}`,
-		}, filepath.Join(tmpDir, "args.txt")),
+		env:       cli.env,
 	}
 
 	messages := []Message{{Role: "user", Content: "test"}}
@@ -452,11 +452,7 @@ func TestCodexCliProvider_MockCLI_WithModel(t *testing.T) {
 	}
 
 	// Verify the args
-	argsData, err := os.ReadFile(filepath.Join(tmpDir, "args.txt"))
-	if err != nil {
-		t.Fatalf("reading args: %v", err)
-	}
-	args := string(argsData)
+	args := strings.Join(cli.seen(t).args, " ")
 
 	if !strings.Contains(args, "-m gpt-5.3-codex") {
 		t.Errorf("args should contain model flag, got: %s", args)
@@ -473,18 +469,13 @@ func TestCodexCliProvider_MockCLI_WithModel(t *testing.T) {
 }
 
 func TestCodexCliProvider_MockCLI_ContextCancel(t *testing.T) {
-	// Script that sleeps forever
-	tmpDir := t.TempDir()
-	scriptPath := filepath.Join(tmpDir, "codex")
-	script := "#!/bin/bash\nsleep 60"
-
-	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	// A CLI that blocks until it is killed
+	cli := newFakeCLI(t, fakeCLISpec{Block: true})
 
 	p := &CodexCliProvider{
-		command:   scriptPath,
+		command:   cli.command,
 		workspace: "",
+		env:       cli.env,
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

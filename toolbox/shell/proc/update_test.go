@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || windows
 
 /******************************************************************************
  * Copyright © 2026 Bison9 Software                                           *
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"go.bison9.com/agent/toolbox/shell/proc"
+	"go.bison9.com/agent/toolbox/shell/proc/proctest"
 )
 
 func setLimits(t *testing.T, m *proc.Manager, l proc.Limits) {
@@ -58,14 +59,14 @@ func TestSetLimitsMaxJobsLowered(t *testing.T) {
 	m, _ := newManager(t, proc.Options{Limits: proc.Limits{MaxJobs: 4}})
 	jobs := make([]proc.Info, 0, 3)
 	for range 3 {
-		jobs = append(jobs, start(t, m, proc.Spec{Command: "read x", Input: true}))
+		jobs = append(jobs, start(t, m, proc.Spec{Command: proctest.ReadLine(), Input: true}))
 	}
 	setLimits(t, m, proc.Limits{MaxJobs: 2})
 	if running := m.Running("alice"); len(running) != 3 {
 		t.Fatalf("running = %d, want 3: lowering the limit stopped a job", len(running))
 	}
 	for i := range 2 {
-		_, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: "true"})
+		_, err := m.Start(context.Background(), proc.Spec{Owner: "alice", Command: proctest.Exit(0)})
 		var limit *proc.LimitError
 		if !errors.As(err, &limit) || limit.Max != 2 {
 			t.Fatalf("start with %d running: err = %v, want a LimitError at 2", 3-i, err)
@@ -74,7 +75,7 @@ func TestSetLimitsMaxJobsLowered(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	waitEnd(t, m, start(t, m, proc.Spec{Command: "true"}).ID)
+	waitEnd(t, m, start(t, m, proc.Spec{Command: proctest.Exit(0)}).ID)
 }
 
 // Shortening MaxJobTime applies to running jobs from their start: one
@@ -82,10 +83,10 @@ func TestSetLimitsMaxJobsLowered(t *testing.T) {
 // it reaches it.
 func TestSetLimitsMaxJobTimeShortened(t *testing.T) {
 	m, clk := newManager(t, proc.Options{Limits: proc.Limits{MaxJobTime: time.Hour}})
-	old := start(t, m, proc.Spec{Command: "read x", Input: true})
+	old := start(t, m, proc.Spec{Command: proctest.ReadLine(), Input: true})
 	clk.BlockUntil(t, 1)
 	clk.Advance(30 * time.Minute)
-	young := start(t, m, proc.Spec{Command: "read x", Input: true})
+	young := start(t, m, proc.Spec{Command: proctest.ReadLine(), Input: true})
 	clk.BlockUntil(t, 2)
 
 	setLimits(t, m, proc.Limits{MaxJobTime: 10 * time.Minute})
@@ -107,7 +108,7 @@ func TestSetLimitsMaxJobTimeShortened(t *testing.T) {
 // Raising MaxJobTime lets a running job pass its old limit.
 func TestSetLimitsMaxJobTimeRaised(t *testing.T) {
 	m, clk := newManager(t, proc.Options{Limits: proc.Limits{MaxJobTime: time.Hour}})
-	info := start(t, m, proc.Spec{Command: "read x", Input: true})
+	info := start(t, m, proc.Spec{Command: proctest.ReadLine(), Input: true})
 	clk.BlockUntil(t, 1)
 	setLimits(t, m, proc.Limits{MaxJobTime: 2 * time.Hour})
 	clk.Advance(time.Hour)
@@ -125,7 +126,7 @@ func TestSetLimitsMaxJobTimeRaised(t *testing.T) {
 // A new MaxOutputBytes applies to output a running job writes from then on.
 func TestSetLimitsMaxOutputBytes(t *testing.T) {
 	m, _ := newManager(t, proc.Options{})
-	info := start(t, m, proc.Spec{Command: "echo ready; read x; seq 1 5000", Input: true})
+	info := start(t, m, proc.Spec{Command: proctest.Join(proctest.Echo("ready"), proctest.ReadLine(), proctest.Seq(1, 5000)), Input: true})
 	waitMatch(t, m, info.ID, "ready")
 	setLimits(t, m, proc.Limits{MaxOutputBytes: 1000})
 	if err := m.Write(info.ID, []byte("go\n")); err != nil {
@@ -145,7 +146,7 @@ func TestSetLimitsMaxOutputBytes(t *testing.T) {
 
 	// Raising it again: a later job keeps everything.
 	setLimits(t, m, proc.Limits{})
-	r = waitEnd(t, m, start(t, m, proc.Spec{Command: "seq 1 5000"}).ID)
+	r = waitEnd(t, m, start(t, m, proc.Spec{Command: proctest.Seq(1, 5000)}).ID)
 	if r.Info.DroppedBytes != 0 {
 		t.Fatalf("dropped %d bytes under the default limit", r.Info.DroppedBytes)
 	}
@@ -154,14 +155,14 @@ func TestSetLimitsMaxOutputBytes(t *testing.T) {
 // A new LogRetention applies at the next sweep.
 func TestSetLimitsLogRetention(t *testing.T) {
 	m, clk := newManager(t, proc.Options{})
-	old := start(t, m, proc.Spec{Command: "echo old"})
+	old := start(t, m, proc.Spec{Command: proctest.Echo("old")})
 	waitEnd(t, m, old.ID)
 	clk.Advance(2 * time.Hour)
 	setLimits(t, m, proc.Limits{LogRetention: time.Hour})
 	if _, ok := m.Get(old.ID); !ok {
 		t.Fatal("job removed before the next sweep")
 	}
-	start(t, m, proc.Spec{Command: "true"})
+	start(t, m, proc.Spec{Command: proctest.Exit(0)})
 	if _, ok := m.Get(old.ID); ok {
 		t.Fatal("expired job still listed after the next sweep")
 	}
@@ -191,7 +192,7 @@ func TestSetLimitsConcurrentStarts(t *testing.T) {
 		starts.Go(func() {
 			owner := fmt.Sprintf("owner%d", g)
 			for range 10 {
-				info, err := m.Start(context.Background(), proc.Spec{Owner: owner, Command: "seq 1 2000"})
+				info, err := m.Start(context.Background(), proc.Spec{Owner: owner, Command: proctest.Seq(1, 2000)})
 				if _, ok := errors.AsType[*proc.LimitError](err); ok {
 					continue
 				}
@@ -256,9 +257,9 @@ func TestShutdownAnnouncedAfterRestart(t *testing.T) {
 	dir := t.TempDir()
 	var ends endRecorder
 	first, clk := newManager(t, proc.Options{Dir: dir, OnEnd: ends.onEnd})
-	told := start(t, first, proc.Spec{Command: "echo up; read x", Input: true, Notify: true})
-	quiet := start(t, first, proc.Spec{Command: "read x", Input: true})
-	done := start(t, first, proc.Spec{Command: "echo done", Notify: true})
+	told := start(t, first, proc.Spec{Command: proctest.Join(proctest.Echo("up"), proctest.ReadLine()), Input: true, Notify: true})
+	quiet := start(t, first, proc.Spec{Command: proctest.ReadLine(), Input: true})
+	done := start(t, first, proc.Spec{Command: proctest.Echo("done"), Notify: true})
 	waitEnd(t, first, done.ID)
 	waitMatch(t, first, told.ID, "up")
 	ends.waitFor(t, 1)
@@ -291,7 +292,7 @@ func TestShutdownAnnouncedAfterRestart(t *testing.T) {
 func TestRouteKeptWithJob(t *testing.T) {
 	var ends endRecorder
 	m, clk := newManager(t, proc.Options{OnEnd: ends.onEnd})
-	info := start(t, m, proc.Spec{Command: "true", Route: "conversation-1"})
+	info := start(t, m, proc.Spec{Command: proctest.Exit(0), Route: "conversation-1"})
 	if info.Route != "conversation-1" {
 		t.Fatalf("Start Info.Route = %v", info.Route)
 	}

@@ -11,6 +11,9 @@
 # Stages, all of which run even when an earlier one fails:
 #   format  golangci-lint fmt --diff   (verifies; `make fmt` rewrites)
 #   vet     go vet ./...
+#   vet-linux, vet-darwin, vet-windows (all but the host's)
+#           go vet ./... for that platform, test files included, so a run
+#           on one platform catches code that only breaks on another
 #   vuln    make govulncheck           (vulncheck; needs govulncheck on PATH)
 #   lint    golangci-lint run ./...
 #   tests   go test -race -count=1 ./...  (without -race where the
@@ -158,6 +161,11 @@ go_tests() {
 
 format_check
 run_stage vet go vet ./...
+host_goos="$(go env GOOS)"
+for goos in linux darwin windows; do
+	[ "$goos" = "$host_goos" ] && continue
+	run_stage "vet-$goos" env GOOS="$goos" go vet ./...
+done
 run_stage vuln make --no-print-directory govulncheck
 run_stage lint "$GOLANGCI_LINT" run ./...
 go_tests
@@ -171,7 +179,7 @@ for i in "${!stage_names[@]}"; do
 	result="${stage_results[$i]}"
 	colour="$GREEN"
 	[ "$result" = "FAIL" ] && colour="$RED"
-	printf '%-8s %s%s%s\n' "${stage_names[$i]}" "$colour" "$result" "$RESET"
+	printf '%-12s %s%s%s\n' "${stage_names[$i]}" "$colour" "$result" "$RESET"
 done
 echo
 skip_colour=""

@@ -4,3 +4,6 @@
 
 # gofmt requires LF, so Go files keep LF on every platform.
 *.go text eol=lf
+
+# Shell scripts run under bash, which fails on CRLF.
+*.sh text eol=lf
