@@ -16,6 +16,8 @@ type HTTPProvider struct {
 	delegate *openai_compat.Provider
 }
 
+var _ StatefulProvider = (*HTTPProvider)(nil)
+
 func NewHTTPProviderWithOptions(apiKey, apiBase, proxy string, opts ...openai_compat.Option) *HTTPProvider {
 	return &HTTPProvider{
 		delegate: openai_compat.NewProvider(apiKey, apiBase, proxy, opts...),
@@ -37,6 +39,12 @@ func (p *HTTPProvider) Chat(
 
 func (p *HTTPProvider) GetDefaultModel() string {
 	return ""
+}
+
+// Close closes the openai_compat provider's response log file, if one is
+// open (StatefulProvider).
+func (p *HTTPProvider) Close() {
+	p.delegate.Close()
 }
 
 // Delegate returns the underlying openai_compat.Provider so tests can inspect

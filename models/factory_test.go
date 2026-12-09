@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -326,27 +325,23 @@ func TestFilterEnv(t *testing.T) {
 	}
 }
 
-// fakeCLI writes a script that records its arguments and environment, and
-// returns its path and the directory it writes to.
+// fakeCLI returns a CLI that records its arguments and environment (the
+// test binary, see TestMain) and the directory it writes to. The model must
+// set fakeCLIOutEnv to that directory.
 func fakeCLI(t *testing.T) (cmd, out string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("needs a POSIX shell")
-	}
-	dir := t.TempDir()
-	cmd = filepath.Join(dir, "cli")
-	script := "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \"$@\" >\"$OUT/args\"\nenv >\"$OUT/env\"\necho '{}'\n"
-	if err := os.WriteFile(cmd, []byte(script), 0o700); err != nil {
+	cmd, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	return cmd, dir
+	return cmd, t.TempDir()
 }
 
 func runFakeCLI(t *testing.T, s *settings, m modelspec.Model, prov modelspec.Provider) (args []string, env map[string]string) {
 	t.Helper()
 	cmd, out := fakeCLI(t)
 	prov.Command = cmd
-	m.Env = map[string]string{"OUT": out}
+	m.Env = map[string]string{fakeCLIOutEnv: out}
 	c, err := buildClient(s, &m, &prov)
 	if err != nil {
 		t.Fatal(err)
@@ -401,7 +396,7 @@ func TestCLICommandLineAndEnvironment(t *testing.T) {
 			if !slices.Equal(args, tc.want) {
 				t.Errorf("args = %q\nwant   %q", args, tc.want)
 			}
-			if env["KEEP"] != "1" || env["OUT"] == "" {
+			if env["KEEP"] != "1" || env[fakeCLIOutEnv] == "" {
 				t.Errorf("base or model environment missing: %v", env)
 			}
 			if _, leaked := env["MODELS_TEST_SECRET"]; leaked {

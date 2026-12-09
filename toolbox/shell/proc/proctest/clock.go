@@ -3,8 +3,9 @@
  * Please see LICENSE file for details.                                       *
  ******************************************************************************/
 
-// Package proctest provides a fake proc.Clock for tests of the process
-// manager and of the code built on it.
+// Package proctest provides a fake proc.Clock, and the commands tests run in
+// the platform's shell, for tests of the process manager and of the code
+// built on it.
 package proctest
 
 import (

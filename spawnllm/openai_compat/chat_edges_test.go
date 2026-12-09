@@ -163,6 +163,7 @@ func TestProviderChat_RequestNotSent(t *testing.T) {
 func TestProviderChat_LoggedBodyReadError(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "rr.jsonl")
 	p := NewProvider("key", "https://example.com/v1", "", WithResponseLogFile(logPath))
+	t.Cleanup(p.Close)
 	p.httpClient = &http.Client{Transport: fakeTransport(http.StatusOK, "application/json", `{"choi`)}
 
 	out, err := p.Chat(t.Context(), testID, hello, nil, "gpt-4o", nil)
@@ -210,6 +211,7 @@ func TestProviderChat_StreamLoggedAndModelDefaulted(t *testing.T) {
 
 	logPath := filepath.Join(t.TempDir(), "rr.jsonl")
 	p := NewProvider("key", server.URL, "", WithResponseLogFile(logPath))
+	t.Cleanup(p.Close)
 	out, err := p.Chat(t.Context(), testID, hello, nil, "gpt-4o",
 		map[string]any{common.TextDeltaOption: func(string) {}})
 	if err != nil {
@@ -239,6 +241,7 @@ func TestResponseLogFile_NonJSONBodyLoggedAsString(t *testing.T) {
 	const page = "<html>bad gateway</html>"
 	logPath := filepath.Join(t.TempDir(), "rr.jsonl")
 	p := NewProvider("key", "https://example.com/v1", "", WithResponseLogFile(logPath))
+	t.Cleanup(p.Close)
 	p.httpClient = &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusBadGateway,
@@ -257,6 +260,27 @@ func TestResponseLogFile_NonJSONBodyLoggedAsString(t *testing.T) {
 	var got string
 	if err := json.Unmarshal(recs[1].Body, &got); err != nil || got != page {
 		t.Fatalf("logged body = %s (%v), want the page as a JSON string", recs[1].Body, err)
+	}
+}
+
+// Close releases the log file, and a later entry opens it again and appends.
+func TestProviderClose_ReleasesResponseLog(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "rr.jsonl")
+	p := NewProvider("key", "https://example.com/v1", "", WithResponseLogFile(logPath))
+	t.Cleanup(p.Close)
+	p.writeLogEntry(logEntry{Dir: "request", Model: "first"})
+	if p.logFile == nil {
+		t.Fatal("log file not opened")
+	}
+	p.Close()
+	if p.logFile != nil {
+		t.Fatal("Close left the log file open")
+	}
+	p.Close() // a second Close does nothing
+	p.writeLogEntry(logEntry{Dir: "request", Model: "second"})
+	recs := parseLogFile(t, logPath)
+	if len(recs) != 2 || recs[0].Model != "first" || recs[1].Model != "second" {
+		t.Fatalf("log = %+v, want the entries before and after Close", recs)
 	}
 }
 

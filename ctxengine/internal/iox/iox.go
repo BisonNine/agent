@@ -37,6 +37,25 @@ func CloseQuietly(log *slog.Logger, c io.Closer) {
 	}
 }
 
+// errNotDir is ReadDir's error for a path that is not a directory. It is not
+// syscall.ENOTDIR, which on Windows is the "path not found" code and so
+// matches fs.ErrNotExist.
+var errNotDir = errors.New("not a directory")
+
+// ReadDir is os.ReadDir, except that a dir that exists but is not a
+// directory is reported as not a directory on every platform. On Windows
+// os.ReadDir reports such a path as not found (fs.ErrNotExist), which a
+// caller would take for a missing directory.
+func ReadDir(dir string) ([]os.DirEntry, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
+			return nil, &fs.PathError{Op: "readdir", Path: dir, Err: errNotDir}
+		}
+	}
+	return entries, err
+}
+
 // EnsureDir creates dir and any missing parents and sets each directory it
 // created to perm with chmod, so the umask does not alter it. A directory that
 // already exists is left as it is: it may be the host's. An existing dir that

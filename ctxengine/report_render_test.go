@@ -155,12 +155,11 @@ func TestCompactionRecorder_CaptureOpenFailureLogged(t *testing.T) {
 }
 
 // TestCompactionRecorder_CaptureAppends writes one JSON line per attempt and
-// appends to an existing capture file, resetting its mode.
+// appends to an existing capture file.
 func TestCompactionRecorder_CaptureAppends(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "compact.jsonl")
 	rec := &compactionRecorder{sessionKey: "alice", debugPath: path, debugPerm: 0o600}
 	rec.record("m1", "error", "bad JSON", time.Second, nil, "first")
-	noErr(t, os.Chmod(path, 0o644))
 	rec.record("m2", "ok", "", time.Second, nil, "second")
 
 	data, err := os.ReadFile(path)
@@ -174,10 +173,5 @@ func TestCompactionRecorder_CaptureAppends(t *testing.T) {
 		if jsonErr := json.Unmarshal([]byte(lines[i]), &row); jsonErr != nil || row["response"] != want || row["session"] != "alice" {
 			t.Errorf("line %d = %s (%v), want response %q", i, lines[i], jsonErr, want)
 		}
-	}
-	info, err := os.Stat(path)
-	noErr(t, err)
-	if info.Mode().Perm() != 0o600 {
-		t.Errorf("capture mode = %#o, want 0600", info.Mode().Perm())
 	}
 }

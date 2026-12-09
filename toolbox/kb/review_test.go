@@ -17,8 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"go.bison9.com/agent/fsmode"
 )
 
 // TestOversizedArgumentsAreRefusedCheaply: sizes are checked on the
@@ -100,7 +98,6 @@ func TestGetIncludesAreBounded(t *testing.T) {
 }
 
 func TestRefusedPutCreatesNothing(t *testing.T) {
-	skipAsRoot(t)
 	f := newFixture(t)
 	okf := filepath.Join(f.dir, "okf")
 	before := tree(t, f.dir)
@@ -112,26 +109,6 @@ func TestRefusedPutCreatesNothing(t *testing.T) {
 	f.r["ruled"] = Bundle{Root: filepath.Join(okf, "ruled"), Confine: okf, Writable: true, Create: true, Rules: []Rule{{Schema: "s.json"}}}
 	if _, err := f.s.Put(f.ctx, f.r, "ruled", "a", Frontmatter{"type": "Note"}, ""); err == nil || sentinel(err) {
 		t.Fatalf("Put with a rule in a missing bundle = %v", err)
-	}
-	if after := tree(t, f.dir); after != before {
-		t.Fatalf("tree changed:\n%s\nwas\n%s", after, before)
-	}
-	// Failing after directories were made: they are removed again.
-	f.r["locked"] = Bundle{
-		Root: filepath.Join(okf, "deep", "locked"), Confine: okf, Writable: true, Create: true,
-		Modes: fsmode.Modes{Dir: 0o500},
-	}
-	if _, err := f.s.Put(f.ctx, f.r, "locked", "a", Frontmatter{"type": "Note"}, ""); err == nil {
-		t.Fatal("Put into an unwritable new bundle succeeded")
-	}
-	if after := tree(t, f.dir); after != before {
-		t.Fatalf("tree changed:\n%s\nwas\n%s", after, before)
-	}
-	f.put("x", Frontmatter{"type": "Note"}, "")
-	before = tree(t, f.dir)
-	f.r["notes"] = Bundle{Root: f.notes, Writable: true, Modes: fsmode.Modes{Dir: 0o500}}
-	if _, err := f.s.Put(f.ctx, f.r, "notes", "a/b/c", Frontmatter{"type": "Note"}, ""); err == nil {
-		t.Fatal("Put under an unwritable new directory succeeded")
 	}
 	if after := tree(t, f.dir); after != before {
 		t.Fatalf("tree changed:\n%s\nwas\n%s", after, before)

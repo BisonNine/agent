@@ -7,36 +7,16 @@ package spawnllm
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
-// argCaptureScript builds a mock CLI that records the arguments it was invoked
-// with, then prints the given envelope. Used to assert on the command line
-// rather than only on the parsed result.
-func argCaptureScript(t *testing.T, envelopeJSON string) (script, argsFile string) {
+// argCaptureCLI returns a fake CLI that records the arguments it was invoked
+// with (read them with argLine), then prints the given envelope. Used to
+// assert on the command line rather than only on the parsed result.
+func argCaptureCLI(t *testing.T, envelopeJSON string) *fakeCLI {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("mock CLI scripts not supported on Windows")
-	}
-	dir := t.TempDir()
-	argsFile = filepath.Join(dir, "args.txt")
-	script = filepath.Join(dir, "cli")
-	body := fmt.Sprintf(`#!/bin/sh
-echo "$@" > '%s'
-cat - > /dev/null
-cat <<'EOFMOCK'
-%s
-EOFMOCK
-`, argsFile, envelopeJSON)
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return script, argsFile
+	return newFakeCLI(t, fakeCLISpec{Stdout: envelopeJSON + "\n"})
 }
 
 // --- Compile-time interface check ---
@@ -69,20 +49,16 @@ func TestAntigravityCliProvider_GetDefaultModel(t *testing.T) {
 // silently dropped and the model would answer an empty question. This is the
 // one invocation detail that fails quietly rather than loudly, so it is pinned.
 func TestAntigravityCliProvider_NeverPassesPrintFlag(t *testing.T) {
-	script, argsFile := argCaptureScript(t,
+	cli := argCaptureCLI(t,
 		`{"conversation_id":"c","status":"SUCCESS","response":"ok"}`)
-	p := NewAntigravityCliProvider(script, t.TempDir(), []string{"--dangerously-skip-permissions"}, nil)
+	p := NewAntigravityCliProvider(cli.command, t.TempDir(), []string{"--dangerously-skip-permissions"}, cli.env)
 
 	if _, err := p.Chat(context.Background(), testID,
 		[]Message{{Role: "user", Content: "hi"}}, nil, "", nil); err != nil {
 		t.Fatalf("Chat: %v", err)
 	}
 
-	raw, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatalf("read args: %v", err)
-	}
-	args := strings.Fields(string(raw))
+	args := strings.Fields(cli.argLine(t))
 	for _, a := range args {
 		if a == "-p" || a == "--print" || a == "--prompt" {
 			t.Fatalf("passed %q — agy then reads the prompt from argv and ignores stdin.\nargs: %v", a, args)
@@ -101,8 +77,8 @@ func TestAntigravityCliProvider_NeverPassesPrintFlag(t *testing.T) {
 // billed output.
 func TestAntigravityCliProvider_Chat_ParsesResponse(t *testing.T) {
 	const out = `{"conversation_id":"b2d93f9e","status":"SUCCESS","response":"ok\n","duration_seconds":0.895,"num_turns":1,"usage":{"input_tokens":5356,"output_tokens":27,"thinking_tokens":26,"cache_read_tokens":8129,"total_tokens":5383}}`
-	script := createMockCLI(t, out, "", 0)
-	p := NewAntigravityCliProvider(script, t.TempDir(), nil, nil)
+	cli := createMockCLI(t, out, "", 0)
+	p := NewAntigravityCliProvider(cli.command, t.TempDir(), nil, cli.env)
 
 	resp, err := p.Chat(context.Background(), testID,
 		[]Message{{Role: "user", Content: "say ok"}}, nil, "", nil)
@@ -144,8 +120,8 @@ func TestAntigravityCliProvider_Chat_ParsesResponse(t *testing.T) {
 func TestAntigravityCliProvider_NonSuccessStatusIsAnError(t *testing.T) {
 	for _, status := range []string{"ERROR", "CANCELLED", "SOMETHING_NEW"} {
 		out := `{"conversation_id":"c","status":"` + status + `","response":"it went wrong"}`
-		script := createMockCLI(t, out, "", 0)
-		p := NewAntigravityCliProvider(script, t.TempDir(), nil, nil)
+		cli := createMockCLI(t, out, "", 0)
+		p := NewAntigravityCliProvider(cli.command, t.TempDir(), nil, cli.env)
 
 		resp, err := p.Chat(context.Background(), testID,
 			[]Message{{Role: "user", Content: "hi"}}, nil, "", nil)
@@ -174,18 +150,15 @@ func TestAntigravityCliProvider_ModelFlag(t *testing.T) {
 		{"agy", false},
 		{"", false},
 	} {
-		script, argsFile := argCaptureScript(t,
+		cli := argCaptureCLI(t,
 			`{"conversation_id":"c","status":"SUCCESS","response":"ok"}`)
-		p := NewAntigravityCliProvider(script, t.TempDir(), nil, nil)
+		p := NewAntigravityCliProvider(cli.command, t.TempDir(), nil, cli.env)
 		if _, err := p.Chat(context.Background(), testID,
 			[]Message{{Role: "user", Content: "hi"}}, nil, tc.model, nil); err != nil {
 			t.Fatalf("model %q: Chat: %v", tc.model, err)
 		}
-		raw, err := os.ReadFile(argsFile)
-		if err != nil {
-			t.Fatalf("read %s: %v", argsFile, err)
-		}
-		got := strings.Contains(string(raw), "--model")
+		raw := cli.argLine(t)
+		got := strings.Contains(raw, "--model")
 		if got != tc.want {
 			t.Errorf("model %q: --model passed = %v, want %v (args: %s)", tc.model, got, tc.want, raw)
 		}

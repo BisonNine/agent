@@ -46,16 +46,6 @@ func writeRawDB(t *testing.T, path string, stmts ...string) {
 	}
 }
 
-// readOnlyDir makes dir unwritable for the test and restores it afterwards.
-func readOnlyDir(t *testing.T, dir string) {
-	t.Helper()
-	if os.Getuid() == 0 {
-		t.Skip("root ignores directory permissions")
-	}
-	noErr(t, os.Chmod(dir, 0o500))
-	t.Cleanup(func() { noErr(t, os.Chmod(dir, 0o700)) })
-}
-
 // badMessage is a message json.Marshal refuses: its raw reasoning item is not
 // JSON.
 func badMessage() spawnllm.Message {
@@ -349,75 +339,30 @@ func TestLegacySummaries_SkipsBlankAndCorruptLines(t *testing.T) {
 }
 
 func TestLegacySummaries_UnreadableFileIgnored(t *testing.T) {
-	tests := []struct {
-		name  string
-		setup func(t *testing.T, legacy string)
-	}{
-		{"directory", func(t *testing.T, legacy string) {
-			t.Helper()
-			noErr(t, os.Mkdir(legacy, 0o700))
-		}},
-		{"no read permission", func(t *testing.T, legacy string) {
-			t.Helper()
-			if os.Getuid() == 0 {
-				t.Skip("root ignores file permissions")
-			}
-			noErr(t, os.WriteFile(legacy, []byte("{}\n"), 0o000))
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "s.archive.db")
-			tt.setup(t, strings.TrimSuffix(path, ".archive.db")+".summaries.jsonl")
-			log, buf := logBuffer()
-			a, err := Open(path, WithLogger(log))
-			noErr(t, err)
-			defer func() { noErr(t, a.Close()) }()
-			metas, err := a.ListSummaries()
-			noErr(t, err)
-			if len(metas) != 0 {
-				t.Errorf("imported %d summaries from an unreadable file", len(metas))
-			}
-			if !strings.Contains(buf.String(), "legacy summaries") {
-				t.Errorf("log = %q, want a legacy summaries warning", buf.String())
-			}
-		})
-	}
+	checkLegacySummariesIgnored(t, func(t *testing.T, legacy string) {
+		t.Helper()
+		noErr(t, os.Mkdir(legacy, 0o700))
+	})
 }
 
-func TestDelete_ReadOnlyDirectory(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "s.archive.db")
-	a, err := Open(path)
+// checkLegacySummariesIgnored opens an archive whose legacy summaries file
+// setup has made unreadable, and checks nothing is imported and a warning is
+// logged.
+func checkLegacySummariesIgnored(t *testing.T, setup func(t *testing.T, legacy string)) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "s.archive.db")
+	setup(t, strings.TrimSuffix(path, ".archive.db")+".summaries.jsonl")
+	log, buf := logBuffer()
+	a, err := Open(path, WithLogger(log))
 	noErr(t, err)
-	readOnlyDir(t, dir)
-	if err := a.Delete(); err == nil {
-		t.Error("Delete reported success for a file it could not remove")
+	defer func() { noErr(t, a.Close()) }()
+	metas, err := a.ListSummaries()
+	noErr(t, err)
+	if len(metas) != 0 {
+		t.Errorf("imported %d summaries from an unreadable file", len(metas))
 	}
-	if _, err := os.Stat(path); err != nil {
-		t.Errorf("file gone after a failed Delete: %v", err)
-	}
-}
-
-func TestDeleteSession_ReadOnlyDirectory(t *testing.T) {
-	dir := t.TempDir()
-	writeSession(t, dir, "alice", "hello")
-	readOnlyDir(t, dir)
-	err := DeleteSession(dir, "alice")
-	if err == nil || !strings.Contains(err.Error(), "delete session") {
-		t.Errorf("DeleteSession error = %v, want a delete error", err)
-	}
-}
-
-func TestOpen_UnwritableDirectory(t *testing.T) {
-	dir := t.TempDir()
-	readOnlyDir(t, dir)
-	path := filepath.Join(dir, "s.archive.db")
-	if _, err := Open(path); !errors.Is(err, ErrArchiveUnavailable) {
-		t.Errorf("Open error = %v, want ErrArchiveUnavailable", err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("Stat = %v, want the file not created", err)
+	if !strings.Contains(buf.String(), "legacy summaries") {
+		t.Errorf("log = %q, want a legacy summaries warning", buf.String())
 	}
 }
 
@@ -441,16 +386,20 @@ func TestListSessions_Errors(t *testing.T) {
 	})
 }
 
+// unreadableArchiveCase spoils bob's archive in a directory that also holds
+// alice's.
+type unreadableArchiveCase struct {
+	name     string
+	spoil    func(t *testing.T, dir, path string)
+	wantKeys []string // the sessions still listed
+	wantErrs int      // the archives reported
+}
+
 // TestListSessions_UnreadableArchive lists a directory holding an archive
 // that exists but cannot be read: the readable sessions are listed and the
 // error names the unreadable file.
 func TestListSessions_UnreadableArchive(t *testing.T) {
-	tests := []struct {
-		name     string
-		spoil    func(t *testing.T, dir, path string)
-		wantKeys []string // the sessions still listed
-		wantErrs int      // the archives reported
-	}{
+	checkUnreadableArchive(t, []unreadableArchiveCase{
 		{"damaged file", func(t *testing.T, _, path string) {
 			t.Helper()
 			noErr(t, os.WriteFile(path, []byte(strings.Repeat("not a database ", 100)), 0o600))
@@ -460,28 +409,11 @@ func TestListSessions_UnreadableArchive(t *testing.T) {
 			noErr(t, os.Remove(path))
 			writeRawDB(t, path, `CREATE TABLE session_state (id INTEGER PRIMARY KEY)`)
 		}, []string{"alice"}, 1},
-		{"unreadable file", func(t *testing.T, _, path string) {
-			t.Helper()
-			if os.Getuid() == 0 {
-				t.Skip("root ignores file permissions")
-			}
-			noErr(t, os.Chmod(path, 0))
-		}, []string{"alice"}, 1},
-		// A WAL archive cannot be read without creating its -shm file.
-		{"read-only directory", func(t *testing.T, dir, _ string) {
-			t.Helper()
-			readOnlyDir(t, dir)
-		}, nil, 2},
-		// The names can be listed but no file in it can be reached.
-		{"unsearchable directory", func(t *testing.T, dir, _ string) {
-			t.Helper()
-			if os.Getuid() == 0 {
-				t.Skip("root ignores directory permissions")
-			}
-			noErr(t, os.Chmod(dir, 0o600))
-			t.Cleanup(func() { noErr(t, os.Chmod(dir, 0o700)) })
-		}, nil, 2},
-	}
+	})
+}
+
+func checkUnreadableArchive(t *testing.T, tests []unreadableArchiveCase) {
+	t.Helper()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()

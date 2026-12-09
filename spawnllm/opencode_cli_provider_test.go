@@ -1,5 +1,3 @@
-//go:build !windows
-
 /******************************************************************************
  * Copyright © 2026 Bison9 Software                                           *
  * Please see LICENSE file for details.                                       *
@@ -12,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -83,53 +82,6 @@ const (
 `
 )
 
-// ocRun is what a fake opencode saw: its arguments, environment and stdin.
-type ocRun struct {
-	args  []string
-	env   map[string]string
-	stdin string
-}
-
-// fakeOpenCode writes a fake opencode that records its arguments,
-// environment and stdin, prints events, then runs tail (shell).
-func fakeOpenCode(t *testing.T, events, tail string) (script string, seen func() ocRun) {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "events"), []byte(events), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	script = writeFakeCLI(t, fmt.Sprintf(`D='%s'
-printf '%%s\n' "$@" >"$D/args"
-env >"$D/env"
-cat >"$D/stdin"
-cat "$D/events"
-%s`, dir, tail))
-	return script, func() ocRun {
-		t.Helper()
-		var r ocRun
-		raw, err := os.ReadFile(filepath.Join(dir, "args"))
-		if err != nil {
-			t.Fatalf("the CLI did not run: %v", err)
-		}
-		r.args = strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-		raw, err = os.ReadFile(filepath.Join(dir, "env"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.env = map[string]string{}
-		for line := range strings.SplitSeq(strings.TrimSuffix(string(raw), "\n"), "\n") {
-			k, v, _ := strings.Cut(line, "=")
-			r.env[k] = v
-		}
-		raw, err = os.ReadFile(filepath.Join(dir, "stdin"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.stdin = string(raw)
-		return r
-	}
-}
-
 var ocHello = []Message{{Role: "user", Content: "What is an elephant?"}}
 
 func TestOpenCodeCliProvider_Construction(t *testing.T) {
@@ -143,8 +95,8 @@ func TestOpenCodeCliProvider_Construction(t *testing.T) {
 }
 
 func TestOpenCodeCliProvider_PlainAnswer(t *testing.T) {
-	script, seen := fakeOpenCode(t, ocPlain, "")
-	p := NewOpenCodeCliProvider(script, t.TempDir(), nil, nil)
+	cli := newFakeCLI(t, fakeCLISpec{Stdout: ocPlain})
+	p := NewOpenCodeCliProvider(cli.command, t.TempDir(), nil, cli.env)
 	resp, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "system", Content: "Be brief."},
 		{Role: "user", Content: "What is an elephant?"},
@@ -176,7 +128,7 @@ func TestOpenCodeCliProvider_PlainAnswer(t *testing.T) {
 	if st.BytesSent == 0 || st.BytesReceived != int64(len(ocPlain)) {
 		t.Errorf("bytes sent %d received %d", st.BytesSent, st.BytesReceived)
 	}
-	r := seen()
+	r := cli.seen(t)
 	if r.stdin != "Be brief.\n\n---\n\nWhat is an elephant?" {
 		t.Errorf("stdin = %q", r.stdin)
 	}
@@ -188,8 +140,8 @@ func TestOpenCodeCliProvider_PlainAnswer(t *testing.T) {
 
 func TestOpenCodeCliProvider_ToolSteps(t *testing.T) {
 	logs := &launchtest.Logs{}
-	script, _ := fakeOpenCode(t, ocTools, "")
-	p := NewOpenCodeCliProvider(script, "", nil, nil)
+	cli := newFakeCLI(t, fakeCLISpec{Stdout: ocTools})
+	p := NewOpenCodeCliProvider(cli.command, "", nil, cli.env)
 	p.SetLogger(logs.Logger())
 	resp, err := p.Chat(context.Background(), testID, ocHello, nil, "", nil)
 	if err != nil {
@@ -227,11 +179,11 @@ func TestOpenCodeCliProvider_ModelMapping(t *testing.T) {
 		{"anthropic/claude-test#high", []string{"--model", "anthropic/claude-test#high"}},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
-			script, seen := fakeOpenCode(t, ocPlain, "")
-			if _, err := NewOpenCodeCliProvider(script, "", nil, nil).Chat(context.Background(), testID, ocHello, nil, tc.model, nil); err != nil {
+			cli := newFakeCLI(t, fakeCLISpec{Stdout: ocPlain})
+			if _, err := NewOpenCodeCliProvider(cli.command, "", nil, cli.env).Chat(context.Background(), testID, ocHello, nil, tc.model, nil); err != nil {
 				t.Fatal(err)
 			}
-			args := seen().args
+			args := cli.seen(t).args
 			if got := args[3:]; (len(got) != 0 || len(tc.want) != 0) && !slices.Equal(got, tc.want) {
 				t.Errorf("model args = %q, want %q", got, tc.want)
 			}
@@ -242,13 +194,15 @@ func TestOpenCodeCliProvider_ModelMapping(t *testing.T) {
 // The model's extra args (the bypass flag among them) and environment reach
 // the CLI unchanged, and nothing else is added.
 func TestOpenCodeCliProvider_ExtraArgsAndEnv(t *testing.T) {
-	script, seen := fakeOpenCode(t, ocPlain, "")
-	p := NewOpenCodeCliProvider(script, "", []string{"--standalone", "--auto"}, map[string]string{"KEEP": "1"})
+	cli := newFakeCLI(t, fakeCLISpec{Stdout: ocPlain})
+	env := map[string]string{"KEEP": "1"}
+	maps.Copy(env, cli.env)
+	p := NewOpenCodeCliProvider(cli.command, "", []string{"--standalone", "--auto"}, env)
 	p.SetBaseEnv([]string{"PATH=" + os.Getenv("PATH")})
 	if _, err := p.Chat(context.Background(), testID, ocHello, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	r := seen()
+	r := cli.seen(t)
 	if want := []string{"run", "--format", "json", "--standalone", "--auto"}; !slices.Equal(r.args, want) {
 		t.Errorf("args = %q, want %q", r.args, want)
 	}
@@ -280,8 +234,8 @@ func TestOpenCodeCliProvider_ErrorEvents(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := &launchtest.Logs{}
-			script, _ := fakeOpenCode(t, tc.events, "echo 'log noise' >&2\nexit 1\n")
-			p := NewOpenCodeCliProvider(script, "", nil, nil)
+			cli := newFakeCLI(t, fakeCLISpec{Stdout: tc.events, Stderr: "log noise\n", Exit: 1})
+			p := NewOpenCodeCliProvider(cli.command, "", nil, cli.env)
 			p.SetLogger(logs.Logger())
 			p.SetLogContent(true)
 			resp, err := p.Chat(context.Background(), testID, ocHello, nil, "", nil)
@@ -310,8 +264,8 @@ func TestOpenCodeCliProvider_ErrorEvents(t *testing.T) {
 func TestOpenCodeCliProvider_FailureKeepsReportedUsage(t *testing.T) {
 	rec := launchtest.Capture(t)
 	events := strings.SplitAfter(ocTools, "\n")[0:5]
-	script, _ := fakeOpenCode(t, strings.Join(events, "")+strings.SplitAfter(ocFreeLimit, "\n")[1], "exit 1\n")
-	resp, err := NewOpenCodeCliProvider(script, "", nil, nil).Chat(context.Background(), testID, ocHello, nil, "m", nil)
+	cli := newFakeCLI(t, fakeCLISpec{Stdout: strings.Join(events, "") + strings.SplitAfter(ocFreeLimit, "\n")[1], Exit: 1})
+	resp, err := NewOpenCodeCliProvider(cli.command, "", nil, cli.env).Chat(context.Background(), testID, ocHello, nil, "m", nil)
 	if err == nil {
 		t.Fatal("Chat succeeded")
 	}
@@ -328,8 +282,8 @@ func TestOpenCodeCliProvider_FailureKeepsReportedUsage(t *testing.T) {
 func TestOpenCodeCliProvider_MalformedLines(t *testing.T) {
 	lines := strings.SplitAfter(ocPlain, "\n")
 	truncated := lines[2][:40] // the step_finish cut off mid-line
-	script, _ := fakeOpenCode(t, "not json\n"+lines[0]+lines[1]+truncated, "")
-	resp, err := NewOpenCodeCliProvider(script, "", nil, nil).Chat(context.Background(), testID, ocHello, nil, "", nil)
+	cli := newFakeCLI(t, fakeCLISpec{Stdout: "not json\n" + lines[0] + lines[1] + truncated})
+	resp, err := NewOpenCodeCliProvider(cli.command, "", nil, cli.env).Chat(context.Background(), testID, ocHello, nil, "", nil)
 	if err != nil || resp.Content != "A large, plant-eating mammal." {
 		t.Fatalf("resp = %+v, err = %v, want the text despite bad lines", resp, err)
 	}
@@ -342,8 +296,8 @@ func TestOpenCodeCliProvider_MalformedLines(t *testing.T) {
 func TestOpenCodeCliProvider_NonZeroExit(t *testing.T) {
 	t.Run("with stderr", func(t *testing.T) {
 		logs := &launchtest.Logs{}
-		script, _ := fakeOpenCode(t, "", "echo 'Error: Server process exited with code 1' >&2\nexit 1\n")
-		p := NewOpenCodeCliProvider(script, "", nil, nil)
+		cli := newFakeCLI(t, fakeCLISpec{Stderr: "Error: Server process exited with code 1\n", Exit: 1})
+		p := NewOpenCodeCliProvider(cli.command, "", nil, cli.env)
 		p.SetLogger(logs.Logger())
 		p.SetLogContent(true)
 		resp, err := p.Chat(context.Background(), testID, ocHello, nil, "m", nil)
@@ -358,16 +312,16 @@ func TestOpenCodeCliProvider_NonZeroExit(t *testing.T) {
 		}
 	})
 	t.Run("silent", func(t *testing.T) {
-		script, _ := fakeOpenCode(t, "", "exit 3\n")
-		_, err := NewOpenCodeCliProvider(script, "", nil, nil).Chat(context.Background(), testID, ocHello, nil, "", nil)
+		cli := newFakeCLI(t, fakeCLISpec{Exit: 3})
+		_, err := NewOpenCodeCliProvider(cli.command, "", nil, cli.env).Chat(context.Background(), testID, ocHello, nil, "", nil)
 		if err == nil || err.Error() != "opencode cli error: exit status 3" {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("answer without an error event", func(t *testing.T) {
 		logs := &launchtest.Logs{}
-		script, _ := fakeOpenCode(t, ocPlain, "exit 2\n")
-		p := NewOpenCodeCliProvider(script, "", nil, nil)
+		cli := newFakeCLI(t, fakeCLISpec{Stdout: ocPlain, Exit: 2})
+		p := NewOpenCodeCliProvider(cli.command, "", nil, cli.env)
 		p.SetLogger(logs.Logger())
 		resp, err := p.Chat(context.Background(), testID, ocHello, nil, "", nil)
 		if err != nil || resp.Content == "" || !resp.Status.Success {
@@ -383,8 +337,11 @@ func TestOpenCodeCliProvider_SuccessLogs(t *testing.T) {
 	logs := &launchtest.Logs{}
 	retry := `{"type":"retry","sessionID":"ses_alice","messageID":"msg_1","attempt":1,"nextRetryAt":5,"error":{"type":"provider.rate-limit","message":"slow down","status":429}}` + "\n" +
 		`{"type":"retry","sessionID":"ses_alice"}` + "\n" + `{"type":"background_wait","sessionID":"ses_alice","jobs":[]}` + "\n"
-	script, _ := fakeOpenCode(t, retry+`{"type":"step_finish","part":{"reason":"stop","tokens":{"input":1}}}`+"\n", "echo warn >&2\n")
-	p := NewOpenCodeCliProvider(script, "", nil, nil)
+	cli := newFakeCLI(t, fakeCLISpec{
+		Stdout: retry + `{"type":"step_finish","part":{"reason":"stop","tokens":{"input":1}}}` + "\n",
+		Stderr: "warn\n",
+	})
+	p := NewOpenCodeCliProvider(cli.command, "", nil, cli.env)
 	p.SetLogger(logs.Logger())
 	p.SetLogContent(true)
 	resp, err := p.Chat(context.Background(), testID, ocHello, nil, "", nil)
@@ -417,8 +374,8 @@ func TestOpenCodeCliProvider_DeniedTools(t *testing.T) {
 		`{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","output":"boom","metadata":{"metadata":{"toolCalls":[{"tool":"example.fail","status":"error"}]}}}}}` + "\n" +
 		`{"type":"text","part":{"id":"t","text":"I could not do that."}}` + "\n" +
 		`{"type":"step_finish","part":{"reason":"stop"}}` + "\n"
-	script, _ := fakeOpenCode(t, events, "")
-	resp, err := NewOpenCodeCliProvider(script, "", nil, nil).Chat(context.Background(), testID, ocHello, nil, "", nil)
+	cli := newFakeCLI(t, fakeCLISpec{Stdout: events})
+	resp, err := NewOpenCodeCliProvider(cli.command, "", nil, cli.env).Chat(context.Background(), testID, ocHello, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,8 +403,8 @@ func TestOpenCodeCliProvider_MCPTools(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			script, _ := fakeOpenCode(t, tc.events, "")
-			resp, err := NewOpenCodeCliProvider(script, "", nil, nil).Chat(context.Background(), testID, ocHello, nil, "", nil)
+			cli := newFakeCLI(t, fakeCLISpec{Stdout: tc.events})
+			resp, err := NewOpenCodeCliProvider(cli.command, "", nil, cli.env).Chat(context.Background(), testID, ocHello, nil, "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -464,8 +421,8 @@ func TestOpenCodeCliProvider_MCPTools(t *testing.T) {
 }
 
 func TestOpenCodeCliProvider_Timeout(t *testing.T) {
-	script, _ := fakeOpenCode(t, "", "exec sleep 60\n")
-	p := NewOpenCodeCliProviderWithTimeout(script, "", 100*time.Millisecond, nil, nil)
+	cli := newFakeCLI(t, fakeCLISpec{Block: true})
+	p := NewOpenCodeCliProviderWithTimeout(cli.command, "", 100*time.Millisecond, nil, cli.env)
 	resp, err := p.Chat(context.Background(), testID, ocHello, nil, "", nil)
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "opencode cli timed out after 100ms") {
 		t.Fatalf("err = %v, want a timeout", err)
@@ -477,36 +434,39 @@ func TestOpenCodeCliProvider_Timeout(t *testing.T) {
 
 func TestOpenCodeCliProvider_Cancel(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	// The child sleep stands for the work OpenCode does; it must die with
-	// the group.
-	script, _ := fakeOpenCode(t, "", fmt.Sprintf("sleep 60 &\necho $! >'%s'\nwait\n", pidFile))
+	// The child stands for the work OpenCode does; it must die with the
+	// group.
+	cli := newFakeCLI(t, fakeCLISpec{Child: &fakeChild{PIDFile: pidFile}, Block: true})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	var resp *LLMResponse
 	var err error
 	go func() {
 		defer close(done)
-		resp, err = NewOpenCodeCliProvider(script, "", nil, nil).Chat(ctx, testID, ocHello, nil, "", nil)
+		resp, err = NewOpenCodeCliProvider(cli.command, "", nil, cli.env).Chat(ctx, testID, ocHello, nil, "", nil)
 	}()
 	child := readPID(t, pidFile)
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
+		killGrandchild(t, child)
 		t.Fatal("Chat did not return after cancel")
 	}
 	if !errors.Is(err, context.Canceled) || resp.Status.StopReason != "canceled" {
+		killGrandchild(t, child)
 		t.Fatalf("resp = %+v, err = %v, want canceled", resp, err)
 	}
 	if !processGone(child, 5*time.Second) {
+		killGrandchild(t, child)
 		t.Errorf("child %d survived the cancel", child)
 	}
 }
 
 func TestOpenCodeCliProvider_StdoutCapExceeded(t *testing.T) {
 	overflow := cliStdoutCapBytes + 1
-	script, _ := fakeOpenCode(t, "", fmt.Sprintf("head -c %d /dev/zero\n", overflow))
-	resp, err := NewOpenCodeCliProvider(script, "", nil, nil).Chat(context.Background(), testID, ocHello, nil, "", nil)
+	cli := newFakeCLI(t, fakeCLISpec{StdoutZeros: overflow})
+	resp, err := NewOpenCodeCliProvider(cli.command, "", nil, cli.env).Chat(context.Background(), testID, ocHello, nil, "", nil)
 	if !errors.Is(err, errCLIOutputCapExceeded) || !strings.HasPrefix(err.Error(), "opencode cli: ") {
 		t.Fatalf("err = %v", err)
 	}

@@ -7,6 +7,7 @@ package modelspec
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -53,6 +54,7 @@ func TestDefaultResolver(t *testing.T) {
 		ref     string
 		want    string
 		wantErr string
+		wantIs  error
 	}{
 		{name: "env", ref: "env:MODELSPEC_TEST_ALICE", want: "alice-value"},
 		{name: "env name is trimmed", ref: "env: MODELSPEC_TEST_ALICE ", want: "alice-value"},
@@ -62,7 +64,7 @@ func TestDefaultResolver(t *testing.T) {
 		{name: "file is trimmed", ref: "file:" + good, want: "file-value"},
 		{name: "relative path", ref: "file:secret.txt", wantErr: "the path must be absolute"},
 		{name: "empty path", ref: "file:", wantErr: "the path must be absolute"},
-		{name: "missing file", ref: "file:" + filepath.Join(t.TempDir(), "none"), wantErr: "no such file"},
+		{name: "missing file", ref: "file:" + filepath.Join(t.TempDir(), "none"), wantIs: fs.ErrNotExist},
 		{name: "directory", ref: "file:" + t.TempDir(), wantErr: "is a directory"},
 		{name: "not a reference", ref: "sk-plain", wantErr: "is not a secret reference"},
 	}
@@ -72,11 +74,18 @@ func TestDefaultResolver(t *testing.T) {
 			ref     string
 			want    string
 			wantErr string
+			wantIs  error
 		}{name: "file too open", ref: "file:" + loose, wantErr: "has mode 0644, more than the 0600 allowed; run: chmod 600 " + loose})
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := resolve(tc.ref)
+			if tc.wantIs != nil {
+				if !errors.Is(err, tc.wantIs) {
+					t.Errorf("error = %v, want one wrapping %v", err, tc.wantIs)
+				}
+				return
+			}
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Errorf("error = %v, want one containing %q", err, tc.wantErr)

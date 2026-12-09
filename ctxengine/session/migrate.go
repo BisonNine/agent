@@ -65,7 +65,7 @@ type MigrateReport struct {
 // opens log as "memory"); nil discards.
 func MigrateJSONL(dir string, log *slog.Logger) (MigrateReport, error) {
 	report := MigrateReport{Errors: make(map[string]error)}
-	entries, err := os.ReadDir(dir)
+	entries, err := iox.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return report, nil
 	}

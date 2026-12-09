@@ -68,7 +68,7 @@ type Provider struct {
 	logger              *slog.Logger  // the host's logger; nil discards
 
 	logMu      sync.Mutex // serialises appends to responseLogFile across goroutines sharing this Provider
-	logFile    *os.File   // lazily opened on first use; held for Provider lifetime so the file is opened at most once
+	logFile    *os.File   // lazily opened on first use; held until Close so the file is opened once
 	logOpenErr error      // sticky open error; once set, the file is never re-opened
 	logErrOnce sync.Once  // emits at most one WRN per Provider lifetime on log open/write failure
 }
@@ -901,7 +901,7 @@ func (p *Provider) appendResponseLog(corrID, wireModel string, status int, durat
 
 // writeLogEntry serialises a logEntry to JSONL and appends it to the configured
 // response_log_file. The file handle is opened lazily on first use and reused
-// for the Provider's lifetime; missing parent directories are created first.
+// until Close; missing parent directories are created first.
 // Modes default to 0600 for the file and 0700 for created directories (see
 // WithFileModes). Failure to open or write must NOT block or fail the actual
 // request — at most one WRN is emitted per Provider lifetime via sync.Once.
@@ -943,6 +943,22 @@ func (p *Provider) writeLogEntry(e logEntry) {
 				"path", p.responseLogFile, "err", err.Error())
 		})
 	}
+}
+
+// Close closes the response log file, if one is open. A request made after
+// Close opens it again. spawnllm.HTTPProvider calls it from its own Close, so
+// the file is released when the client is retired. A failure is logged.
+func (p *Provider) Close() {
+	p.logMu.Lock()
+	defer p.logMu.Unlock()
+	if p.logFile == nil {
+		return
+	}
+	if err := p.logFile.Close(); err != nil {
+		p.log().Warn("response_log_file close failed",
+			"path", p.responseLogFile, "err", err.Error())
+	}
+	p.logFile = nil
 }
 
 // redactAPIKey returns body with any top-level "api_key" field replaced by

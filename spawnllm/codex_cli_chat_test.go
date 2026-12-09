@@ -1,5 +1,3 @@
-//go:build !windows
-
 /******************************************************************************
  * Copyright © 2026 Bison9 Software                                           *
  * Please see LICENSE file for details.                                       *
@@ -10,7 +8,6 @@ package spawnllm
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -24,8 +21,8 @@ import (
 var codexHello = []Message{{Role: "user", Content: "hello"}}
 
 func TestCodexCliProvider_Chat_Timeout(t *testing.T) {
-	script := writeFakeCLI(t, "exec sleep 60\n")
-	p := NewCodexCliProviderWithTimeout(script, "", 50*time.Millisecond, nil, nil)
+	cli := newFakeCLI(t, fakeCLISpec{Block: true})
+	p := NewCodexCliProviderWithTimeout(cli.command, "", 50*time.Millisecond, nil, cli.env)
 
 	resp, err := p.Chat(context.Background(), testID, codexHello, nil, "", nil)
 	if !errors.Is(err, context.DeadlineExceeded) {
@@ -42,33 +39,34 @@ func TestCodexCliProvider_Chat_Timeout(t *testing.T) {
 func TestCodexCliProvider_Chat_SubprocessFailure(t *testing.T) {
 	tests := []struct {
 		name       string
-		body       string
+		spec       fakeCLISpec
 		logContent bool
 		wantErr    string
 		wantExit   bool
 	}{
 		{
 			name:       "stderr becomes the error",
-			body:       "echo '  login required ' >&2\nexit 4\n",
+			spec:       fakeCLISpec{Stderr: "  login required \n", Exit: 4},
 			logContent: true,
 			wantErr:    "codex cli error: login required",
 		},
 		{
 			name:     "silent failure wraps the exit error",
-			body:     "exit 4\n",
+			spec:     fakeCLISpec{Exit: 4},
 			wantErr:  "codex cli error: exit status 4",
 			wantExit: true,
 		},
 		{
 			name:    "jsonl without an answer does not hide the failure",
-			body:    "echo '{\"type\":\"turn.completed\"}'\nexit 4\n",
+			spec:    fakeCLISpec{Stdout: eventLines(`{"type":"turn.completed"}`), Exit: 4},
 			wantErr: "codex cli error: exit status 4",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			logs := &launchtest.Logs{}
-			p := NewCodexCliProvider(writeFakeCLI(t, tt.body), "", nil, nil)
+			cli := newFakeCLI(t, tt.spec)
+			p := NewCodexCliProvider(cli.command, "", nil, cli.env)
 			p.SetLogger(logs.Logger())
 			p.SetLogContent(tt.logContent)
 
@@ -99,9 +97,11 @@ func TestCodexCliProvider_Chat_SubprocessFailure(t *testing.T) {
 func TestCodexCliProvider_Chat_SuccessfulExit(t *testing.T) {
 	t.Run("turn failure is returned with its status", func(t *testing.T) {
 		logs := &launchtest.Logs{}
-		p := NewCodexCliProvider(writeFakeCLI(t, `echo 'warning: slow' >&2
-echo '{"type":"turn.failed","error":{"message":"model overloaded"}}'
-`), "", nil, nil)
+		cli := newFakeCLI(t, fakeCLISpec{
+			Stderr: "warning: slow\n",
+			Stdout: eventLines(`{"type":"turn.failed","error":{"message":"model overloaded"}}`),
+		})
+		p := NewCodexCliProvider(cli.command, "", nil, cli.env)
 		p.SetLogger(logs.Logger())
 
 		resp, err := p.Chat(context.Background(), testID, codexHello, nil, "", nil)
@@ -118,7 +118,8 @@ echo '{"type":"turn.failed","error":{"message":"model overloaded"}}'
 
 	t.Run("unreadable stream is a parse error", func(t *testing.T) {
 		// One line longer than the 1 MiB scanner limit and no answer before it.
-		p := NewCodexCliProvider(writeFakeCLI(t, "head -c 1100000 /dev/zero | tr '\\0' a\n"), "", nil, nil)
+		cli := newFakeCLI(t, fakeCLISpec{Stdout: strings.Repeat("a", 1100000)})
+		p := NewCodexCliProvider(cli.command, "", nil, cli.env)
 
 		resp, err := p.Chat(context.Background(), testID, codexHello, nil, "m", nil)
 		if err == nil || !strings.Contains(err.Error(), "codex cli: scanner error") {
@@ -134,10 +135,10 @@ echo '{"type":"turn.failed","error":{"message":"model overloaded"}}'
 			logs := &launchtest.Logs{}
 			// A long non-JSON line pushes the raw output past the 500-byte preview.
 			noise := strings.Repeat("x", 600)
-			p := NewCodexCliProvider(writeFakeCLI(t, fmt.Sprintf(`echo '%s'
-echo ''
-echo '{"type":"turn.completed","usage":{"input_tokens":9,"output_tokens":0}}'
-`, noise)), "", nil, nil)
+			cli := newFakeCLI(t, fakeCLISpec{
+				Stdout: eventLines(noise, "", `{"type":"turn.completed","usage":{"input_tokens":9,"output_tokens":0}}`),
+			})
+			p := NewCodexCliProvider(cli.command, "", nil, cli.env)
 			p.SetLogger(logs.Logger())
 			p.SetLogContent(allowed)
 
@@ -162,7 +163,8 @@ echo '{"type":"turn.completed","usage":{"input_tokens":9,"output_tokens":0}}'
 
 func TestCodexCliProvider_Chat_StdoutCapExceeded(t *testing.T) {
 	overflow := cliStdoutCapBytes + 4096
-	p := NewCodexCliProvider(writeFakeCLI(t, fmt.Sprintf("head -c %d /dev/zero\n", overflow)), "", nil, nil)
+	cli := newFakeCLI(t, fakeCLISpec{StdoutZeros: overflow})
+	p := NewCodexCliProvider(cli.command, "", nil, cli.env)
 
 	resp, err := p.Chat(context.Background(), testID, codexHello, nil, "", nil)
 	if !errors.Is(err, errCLIOutputCapExceeded) || !strings.HasPrefix(err.Error(), "codex cli: ") {
@@ -175,10 +177,11 @@ func TestCodexCliProvider_Chat_StdoutCapExceeded(t *testing.T) {
 
 func TestCLI_StderrCapExceededIsLoggedAndTruncated(t *testing.T) {
 	logs := &launchtest.Logs{}
-	script := writeFakeCLI(t, fmt.Sprintf(`head -c %d /dev/zero >&2
-echo '{"type":"result","result":"done"}'
-`, cliStderrCapBytes+10))
-	p := NewClaudeCliProvider(script, "", nil, nil)
+	cli := newFakeCLI(t, fakeCLISpec{
+		StderrZeros: cliStderrCapBytes + 10,
+		Stdout:      eventLines(`{"type":"result","result":"done"}`),
+	})
+	p := NewClaudeCliProvider(cli.command, "", nil, cli.env)
 	p.SetLogger(logs.Logger())
 
 	resp, err := p.Chat(context.Background(), testID, codexHello, nil, "", nil)

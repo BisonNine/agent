@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -37,8 +36,9 @@ type job struct {
 	started time.Time
 
 	pid     int
-	output  *os.File // read end of the output pipe
-	stdin   *os.File // write end of the input pipe; nil without Input
+	group   *procGroup // the job's processes, released when it ends
+	output  *os.File   // read end of the output pipe
+	stdin   *os.File   // write end of the input pipe; nil without Input
 	stdinMu sync.Mutex
 	cwd     *os.File      // receives the end directory with TrackDir
 	recMu   sync.Mutex    // serialises record writes and removal
@@ -72,14 +72,6 @@ func (j *job) isDone() bool {
 	}
 }
 
-// trackDirPrefix makes sh print its working directory to descriptor 9 when
-// the command exits, on the command's own line so error line numbers are
-// unchanged. A high descriptor keeps clear of the ones scripts redirect.
-const trackDirPrefix = "trap 'pwd >&9' EXIT; "
-
-// trackDirFD is the descriptor the end directory is written to.
-const trackDirFD = 9
-
 // launch opens the job's files, starts the process and its goroutines.
 func (m *Manager) launch(j *job, spec Spec) error {
 	// opened is closed if the start fails; childEnds (the child's ends of
@@ -97,7 +89,7 @@ func (m *Manager) launch(j *job, spec Spec) error {
 	}
 	opened = append(opened, logf)
 
-	cmd := exec.Command("sh", "-c", spec.Command) //nolint:gosec // running the caller's command is the purpose; the caller screens it
+	cmd := shellCommand(spec.Command)
 	cmd.Dir = spec.Dir
 	cmd.Env = spec.Env
 	setProcessGroup(cmd)
@@ -129,13 +121,16 @@ func (m *Manager) launch(j *job, spec Spec) error {
 			return fail(err)
 		}
 		opened = append(opened, cwdf)
-		// ExtraFiles[i] is descriptor 3+i; nil entries are closed in the child.
-		cmd.ExtraFiles = make([]*os.File, trackDirFD-2)
-		cmd.ExtraFiles[trackDirFD-3] = cwdf
-		cmd.Args[2] = trackDirPrefix + spec.Command
+		trackDir(cmd, cwdf)
 	}
 
-	if err := cmd.Start(); err != nil {
+	if err = cmd.Start(); err != nil {
+		return fail(fmt.Errorf("start command: %w", err))
+	}
+	group, err := startGroup(cmd)
+	if err != nil {
+		cmd.Process.Kill() //nolint:errcheck // it has not run; Wait reaps it either way
+		cmd.Wait()         //nolint:errcheck // the start has failed
 		return fail(fmt.Errorf("start command: %w", err))
 	}
 	closeFiles(childEnds)
@@ -146,6 +141,7 @@ func (m *Manager) launch(j *job, spec Spec) error {
 	j.out = newLogFile(logf.Name(), logf, m.Limits().MaxOutputBytes)
 	j.mu.Unlock()
 	j.pid = cmd.Process.Pid
+	j.group = group
 	j.output = outR
 	j.stdin = inW
 	j.cwd = cwdf
@@ -224,6 +220,7 @@ func (j *job) copyOutput() {
 
 // finish records the end of the job and announces it.
 func (j *job) finish(ps *os.ProcessState, waitErr error) {
+	j.group.release()
 	code, signal := exitStatus(ps)
 	if ps == nil && waitErr != nil {
 		j.m.log.Warn("shell job wait failed", "job", j.id, "error", waitErr)
@@ -336,13 +333,13 @@ func (j *job) stop(grace time.Duration, reason string) {
 	// Once sh has been reaped its pid can be reused; signal the group only
 	// while it still has members.
 	if j.signalable() {
-		terminateGroup(j.pid)
+		j.group.terminate()
 		if j.waitDone(grace) {
 			return
 		}
 	}
 	if j.signalable() {
-		killGroup(j.pid)
+		j.group.kill()
 		if j.waitDone(grace) {
 			return
 		}
@@ -353,7 +350,7 @@ func (j *job) stop(grace time.Duration, reason string) {
 }
 
 func (j *job) signalable() bool {
-	return !j.reaped.Load() || groupExists(j.pid)
+	return !j.reaped.Load() || j.group.exists()
 }
 
 func (j *job) waitDone(d time.Duration) bool {
@@ -376,10 +373,7 @@ func (j *job) write(data []byte) error {
 	}
 	j.stdinMu.Lock()
 	defer j.stdinMu.Unlock()
-	if err := j.stdin.SetWriteDeadline(time.Now().Add(inputTimeout)); err != nil {
-		return ErrEnded
-	}
-	if _, err := j.stdin.Write(data); err != nil {
+	if err := writeInput(j.stdin, data); err != nil {
 		if errors.Is(err, os.ErrClosed) {
 			return ErrEnded
 		}

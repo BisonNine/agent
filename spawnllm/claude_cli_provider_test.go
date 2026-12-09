@@ -8,10 +8,6 @@ package spawnllm
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -22,81 +18,27 @@ import (
 
 var _ LLMProvider = (*ClaudeCliProvider)(nil)
 
-// --- Helper: create mock CLI scripts ---
+// --- Helper: fake CLIs ---
 
-// createMockCLI creates a temporary script that simulates the claude CLI.
-// Uses files for stdout/stderr to avoid shell quoting issues with JSON.
-func createMockCLI(t *testing.T, stdout, stderr string, exitCode int) string {
+// createMockCLI returns a fake claude CLI that writes stdout and stderr and
+// exits with exitCode.
+func createMockCLI(t *testing.T, stdout, stderr string, exitCode int) *fakeCLI {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("mock CLI scripts not supported on Windows")
-	}
-
-	dir := t.TempDir()
-
-	if stdout != "" {
-		if err := os.WriteFile(filepath.Join(dir, "stdout.txt"), []byte(stdout), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if stderr != "" {
-		if err := os.WriteFile(filepath.Join(dir, "stderr.txt"), []byte(stderr), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	var sb strings.Builder
-	sb.WriteString("#!/bin/sh\n")
-	if stderr != "" {
-		fmt.Fprintf(&sb, "cat '%s/stderr.txt' >&2\n", dir)
-	}
-	if stdout != "" {
-		fmt.Fprintf(&sb, "cat '%s/stdout.txt'\n", dir)
-	}
-	fmt.Fprintf(&sb, "exit %d\n", exitCode)
-
-	script := filepath.Join(dir, "claude")
-	if err := os.WriteFile(script, []byte(sb.String()), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return script
+	return newFakeCLI(t, fakeCLISpec{Stdout: stdout, Stderr: stderr, Exit: exitCode})
 }
 
-// createSlowMockCLI creates a script that sleeps before responding (for context cancellation tests).
-func createSlowMockCLI(t *testing.T, sleepSeconds int) string {
+// createBlockingMockCLI returns a fake CLI that blocks until it is killed
+// (for context cancellation tests).
+func createBlockingMockCLI(t *testing.T) *fakeCLI {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("mock CLI scripts not supported on Windows")
-	}
-
-	dir := t.TempDir()
-	script := filepath.Join(dir, "claude")
-	content := fmt.Sprintf("#!/bin/sh\nsleep %d\necho '{\"type\":\"result\",\"result\":\"late\"}'\n", sleepSeconds)
-	if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return script
+	return newFakeCLI(t, fakeCLISpec{Block: true})
 }
 
-// createArgCaptureCLI creates a script that captures CLI args to a file, then outputs JSON.
-func createArgCaptureCLI(t *testing.T, argsFile string) string {
+// createArgCaptureCLI returns a fake CLI that records its arguments (read
+// them with argLine), then outputs JSON.
+func createArgCaptureCLI(t *testing.T) *fakeCLI {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("mock CLI scripts not supported on Windows")
-	}
-
-	dir := t.TempDir()
-	script := filepath.Join(dir, "claude")
-	content := fmt.Sprintf(`#!/bin/sh
-echo "$@" > '%s'
-cat <<'EOFMOCK'
-{"type":"result","result":"ok","session_id":"test"}
-EOFMOCK
-`, argsFile)
-	if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return script
+	return newFakeCLI(t, fakeCLISpec{Stdout: `{"type":"result","result":"ok","session_id":"test"}` + "\n"})
 }
 
 // --- Constructor tests ---
@@ -134,10 +76,11 @@ func TestClaudeCliProvider_GetDefaultModel(t *testing.T) {
 
 func TestChat_Success(t *testing.T) {
 	mockJSON := `{"type":"result","subtype":"success","is_error":false,"result":"Hello from mock!","session_id":"sess_123","total_cost_usd":0.005,"duration_ms":200,"duration_api_ms":150,"num_turns":1,"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":100,"cache_read_input_tokens":0}}`
-	script := createMockCLI(t, mockJSON, "", 0)
+	cli := createMockCLI(t, mockJSON, "", 0)
 
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	resp, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "user", Content: "Hello"},
@@ -170,10 +113,11 @@ func TestChat_Success(t *testing.T) {
 
 func TestChat_IsErrorResponse(t *testing.T) {
 	mockJSON := `{"type":"result","subtype":"error","is_error":true,"result":"Rate limit exceeded","session_id":"s1","total_cost_usd":0}`
-	script := createMockCLI(t, mockJSON, "", 0)
+	cli := createMockCLI(t, mockJSON, "", 0)
 
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	_, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "user", Content: "Hello"},
@@ -192,10 +136,11 @@ func TestChat_PassesThroughToolCallText(t *testing.T) {
 	// pass through verbatim — the CLI is the agent and we treat its response
 	// as final assistant prose for the round.
 	mockJSON := `{"type":"result","subtype":"success","is_error":false,"result":"Checking weather.\n{\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"location\\\":\\\"NYC\\\"}\"}}]}","session_id":"s1","total_cost_usd":0.01,"usage":{"input_tokens":5,"output_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}`
-	script := createMockCLI(t, mockJSON, "", 0)
+	cli := createMockCLI(t, mockJSON, "", 0)
 
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	resp, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "user", Content: "What's the weather?"},
@@ -215,10 +160,11 @@ func TestChat_PassesThroughToolCallText(t *testing.T) {
 }
 
 func TestChat_StderrError(t *testing.T) {
-	script := createMockCLI(t, "", "Error: rate limited", 1)
+	cli := createMockCLI(t, "", "Error: rate limited", 1)
 
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	_, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "user", Content: "Hello"},
@@ -233,10 +179,11 @@ func TestChat_StderrError(t *testing.T) {
 }
 
 func TestChat_NonZeroExitNoStderr(t *testing.T) {
-	script := createMockCLI(t, "", "", 1)
+	cli := createMockCLI(t, "", "", 1)
 
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	_, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "user", Content: "Hello"},
@@ -264,10 +211,11 @@ func TestChat_CommandNotFound(t *testing.T) {
 }
 
 func TestChat_InvalidResponseJSON(t *testing.T) {
-	script := createMockCLI(t, "not valid json at all", "", 0)
+	cli := createMockCLI(t, "not valid json at all", "", 0)
 
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	_, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "user", Content: "Hello"},
@@ -282,10 +230,11 @@ func TestChat_InvalidResponseJSON(t *testing.T) {
 }
 
 func TestChat_ContextCancellation(t *testing.T) {
-	script := createSlowMockCLI(t, 2) // sleep 2s
+	cli := createBlockingMockCLI(t)
 
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
@@ -306,29 +255,12 @@ func TestChat_ContextCancellation(t *testing.T) {
 }
 
 func TestChat_SystemPromptInStdinNotArgs(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("mock CLI scripts not supported on Windows")
-	}
-
-	dir := t.TempDir()
-	argsFile := filepath.Join(dir, "args.txt")
-	stdinFile := filepath.Join(dir, "stdin.txt")
-
-	// Script captures both args and stdin content.
-	script := filepath.Join(dir, "claude")
-	scriptContent := fmt.Sprintf(`#!/bin/sh
-echo "$@" > '%s'
-cat - > '%s'
-cat <<'EOFMOCK'
-{"type":"result","result":"ok","session_id":"test"}
-EOFMOCK
-`, argsFile, stdinFile)
-	if err := os.WriteFile(script, []byte(scriptContent), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	// The CLI records both its args and its stdin.
+	cli := createArgCaptureCLI(t)
 
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	_, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "system", Content: "Be helpful."},
@@ -338,20 +270,13 @@ EOFMOCK
 		t.Fatalf("Chat() error = %v", err)
 	}
 
-	argsBytes, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatalf("failed to read args file: %v", err)
-	}
-	args := string(argsBytes)
+	r := cli.seen(t)
+	args := strings.Join(r.args, " ")
 	if strings.Contains(args, "--system-prompt") {
 		t.Errorf("CLI args must not contain --system-prompt, got: %s", args)
 	}
 
-	stdinBytes, err := os.ReadFile(stdinFile)
-	if err != nil {
-		t.Fatalf("failed to read stdin file: %v", err)
-	}
-	stdin := string(stdinBytes)
+	stdin := r.stdin
 	if !strings.Contains(stdin, "Be helpful.") {
 		t.Errorf("stdin must contain system prompt content, got: %s", stdin)
 	}
@@ -361,11 +286,11 @@ EOFMOCK
 }
 
 func TestChat_PassesModelFlag(t *testing.T) {
-	argsFile := filepath.Join(t.TempDir(), "args.txt")
-	script := createArgCaptureCLI(t, argsFile)
+	cli := createArgCaptureCLI(t)
 
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	_, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "user", Content: "Hi"},
@@ -374,11 +299,7 @@ func TestChat_PassesModelFlag(t *testing.T) {
 		t.Fatalf("Chat() error = %v", err)
 	}
 
-	argsBytes, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatalf("read %s: %v", argsFile, err)
-	}
-	args := string(argsBytes)
+	args := cli.argLine(t)
 	if !strings.Contains(args, "--model") {
 		t.Errorf("CLI args missing --model, got: %s", args)
 	}
@@ -388,11 +309,11 @@ func TestChat_PassesModelFlag(t *testing.T) {
 }
 
 func TestChat_SkipsModelFlagForClaudeCode(t *testing.T) {
-	argsFile := filepath.Join(t.TempDir(), "args.txt")
-	script := createArgCaptureCLI(t, argsFile)
+	cli := createArgCaptureCLI(t)
 
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	_, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "user", Content: "Hi"},
@@ -401,22 +322,18 @@ func TestChat_SkipsModelFlagForClaudeCode(t *testing.T) {
 		t.Fatalf("Chat() error = %v", err)
 	}
 
-	argsBytes, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatalf("read %s: %v", argsFile, err)
-	}
-	args := string(argsBytes)
+	args := cli.argLine(t)
 	if strings.Contains(args, "--model") {
 		t.Errorf("CLI args should NOT contain --model for claude-code, got: %s", args)
 	}
 }
 
 func TestChat_SkipsModelFlagForEmptyModel(t *testing.T) {
-	argsFile := filepath.Join(t.TempDir(), "args.txt")
-	script := createArgCaptureCLI(t, argsFile)
+	cli := createArgCaptureCLI(t)
 
 	p := NewClaudeCliProvider("", t.TempDir(), nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	_, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "user", Content: "Hi"},
@@ -425,11 +342,7 @@ func TestChat_SkipsModelFlagForEmptyModel(t *testing.T) {
 		t.Fatalf("Chat() error = %v", err)
 	}
 
-	argsBytes, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatalf("read %s: %v", argsFile, err)
-	}
-	args := string(argsBytes)
+	args := cli.argLine(t)
 	if strings.Contains(args, "--model") {
 		t.Errorf("CLI args should NOT contain --model for empty model, got: %s", args)
 	}
@@ -437,10 +350,11 @@ func TestChat_SkipsModelFlagForEmptyModel(t *testing.T) {
 
 func TestChat_EmptyWorkspaceDoesNotSetDir(t *testing.T) {
 	mockJSON := `{"type":"result","result":"ok","session_id":"s"}`
-	script := createMockCLI(t, mockJSON, "", 0)
+	cli := createMockCLI(t, mockJSON, "", 0)
 
 	p := NewClaudeCliProvider("", "", nil, nil)
-	p.command = script
+	p.command = cli.command
+	p.env = cli.env
 
 	resp, err := p.Chat(context.Background(), testID, []Message{
 		{Role: "user", Content: "Hello"},

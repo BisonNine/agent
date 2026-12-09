@@ -33,6 +33,7 @@ func TestCompact_PersistsSummaryToArchive(t *testing.T) {
 		WithCompressModel(ModelChain{Primary: "test-model"}),
 		WithArchiveDir(archiveDir),
 	)
+	t.Cleanup(func() { noErr(t, mgr.Close(context.Background())) })
 	mgr.msgCount = len(store.history)
 
 	if err := mgr.Compact(context.Background()); err != nil {

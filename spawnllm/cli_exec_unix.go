@@ -8,6 +8,7 @@
 package spawnllm
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"os/exec"
@@ -43,3 +44,10 @@ func killCLIProcessGroup(cmd *exec.Cmd, log *slog.Logger) {
 		log.Debug("killing CLI process group", "pid", cmd.Process.Pid, "error", err.Error())
 	}
 }
+
+// startCLIProcessGroup has nothing to do once the CLI has started: Setpgid
+// made the group.
+func startCLIProcessGroup(context.Context, *exec.Cmd, *slog.Logger) {}
+
+// releaseCLIProcessGroup has nothing to free for a process group.
+func releaseCLIProcessGroup(*exec.Cmd) {}

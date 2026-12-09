@@ -7,7 +7,6 @@ package spawnllm
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 
@@ -83,46 +82,42 @@ func TestCLIBaseArgs_MatchTheInvocation(t *testing.T) {
 		name     string
 		base     []string
 		envelope string
-		build    func(command string) LLMProvider
+		build    func(cli *fakeCLI) LLMProvider
 	}{
 		{
 			name:     "claude",
 			base:     ClaudeCliBaseArgs(),
 			envelope: `{"type":"result","subtype":"success","is_error":false,"result":"ok"}`,
-			build:    func(c string) LLMProvider { return NewClaudeCliProvider(c, ".", nil, nil) },
+			build:    func(c *fakeCLI) LLMProvider { return NewClaudeCliProvider(c.command, ".", nil, c.env) },
 		},
 		{
 			name:     "antigravity",
 			base:     AntigravityCliBaseArgs(),
 			envelope: `{"conversation_id":"x","status":"SUCCESS","response":"ok"}`,
-			build:    func(c string) LLMProvider { return NewAntigravityCliProvider(c, ".", nil, nil) },
+			build:    func(c *fakeCLI) LLMProvider { return NewAntigravityCliProvider(c.command, ".", nil, c.env) },
 		},
 		{
 			name:     "cursor",
 			base:     CursorCliBaseArgs(),
 			envelope: `{"type":"result","subtype":"success","is_error":false,"result":"ok"}`,
-			build:    func(c string) LLMProvider { return NewCursorCliProvider(c, ".", nil, nil) },
+			build:    func(c *fakeCLI) LLMProvider { return NewCursorCliProvider(c.command, ".", nil, c.env) },
 		},
 		{
 			name:     "opencode",
 			base:     OpenCodeCliBaseArgs(),
 			envelope: `{"type":"text","part":{"id":"t","text":"ok"}}`,
-			build:    func(c string) LLMProvider { return NewOpenCodeCliProvider(c, ".", nil, nil) },
+			build:    func(c *fakeCLI) LLMProvider { return NewOpenCodeCliProvider(c.command, ".", nil, c.env) },
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			script, argsFile := argCaptureScript(t, tc.envelope)
-			p := tc.build(script)
+			cli := argCaptureCLI(t, tc.envelope)
+			p := tc.build(cli)
 			if _, err := p.Chat(context.Background(), testID,
 				[]Message{{Role: "user", Content: "hi"}}, nil, "", nil); err != nil {
 				t.Fatalf("Chat: %v", err)
 			}
-			got, err := os.ReadFile(argsFile)
-			if err != nil {
-				t.Fatal(err)
-			}
-			line := strings.TrimSpace(string(got))
+			line := strings.TrimSpace(cli.argLine(t))
 			prefix := strings.Join(tc.base, " ")
 			if !strings.HasPrefix(line, prefix) {
 				t.Errorf("invocation %q does not start with the exported base args %q", line, prefix)

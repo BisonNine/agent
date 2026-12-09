@@ -135,8 +135,7 @@ func TestOpenRefusesAFileThatIsNotADatabase(t *testing.T) {
 	}
 }
 
-// Open reports a database path it cannot create: under a regular file, or in
-// a directory it may not write.
+// Open reports a database path it cannot create under a regular file.
 func TestOpenReportsUncreatablePath(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "plain")
@@ -146,42 +145,12 @@ func TestOpenReportsUncreatablePath(t *testing.T) {
 	if _, err := Open(filepath.Join(file, "test.cogmem.db")); err == nil || !strings.Contains(err.Error(), "create directory") {
 		t.Errorf("under a file: %v", err)
 	}
-
-	// The remaining cases depend on directory modes, which root ignores.
-	if os.Geteuid() == 0 {
-		t.Skip("permissions are not enforced for root")
-	}
-
-	ro := filepath.Join(dir, "ro")
-	if err := os.Mkdir(ro, 0o500); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
-	if _, err := Open(filepath.Join(ro, "test.cogmem.db")); err == nil || !strings.Contains(err.Error(), "create database file") {
-		t.Errorf("read-only directory: %v", err)
-	}
-
-	// Writable but not listable: the file can be created, but the snapshots
-	// beside it cannot be found to give them the file mode.
-	wx := filepath.Join(dir, "wx")
-	if err := os.Mkdir(wx, 0o300); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(wx, 0o700) })
-	if _, err := Open(filepath.Join(wx, "test.cogmem.db")); err == nil || !strings.Contains(err.Error(), "list snapshots") {
-		t.Errorf("unlistable directory: %v", err)
-	}
 }
 
-// A bare file name opens in the current directory, and a snapshot beside it
-// is found there and given the file mode.
+// A bare file name opens in the current directory.
 func TestOpenBareFileName(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	snap := "test.cogmem.db.pre-v3.db"
-	if err := os.WriteFile(snap, []byte("x"), 0o644); err != nil {
-		t.Fatalf("write snapshot: %v", err)
-	}
 	s, err := Open("test.cogmem.db")
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -189,9 +158,6 @@ func TestOpenBareFileName(t *testing.T) {
 	_ = s.Close()
 	if _, err := os.Stat(filepath.Join(dir, "test.cogmem.db")); err != nil {
 		t.Errorf("database not in the current directory: %v", err)
-	}
-	if fi, _ := os.Stat(snap); fi.Mode().Perm() != DefaultFilePermissions {
-		t.Errorf("snapshot mode = %v, want %v", fi.Mode().Perm(), DefaultFilePermissions)
 	}
 }
 

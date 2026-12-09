@@ -13,7 +13,7 @@ import (
 
 // Tool descriptions are read by the model on every request: short and exact.
 const (
-	execDescription = "Run a command-line program: git, builds and tests, and Unix tools such as grep, sed, awk and jq for pipelines. " +
+	execDescription = execIntro +
 		"Long output is cut to its head and tail and the full log file is named. " +
 		"A command still running at its timeout is kept as a job; background starts one and returns at once. " +
 		"Manage jobs with " + ctrlTool + ". " +

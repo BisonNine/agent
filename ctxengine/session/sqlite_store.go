@@ -478,7 +478,7 @@ func (s *SQLiteStore) ClearPendingTurn(sessionKey string) error {
 // that collided with it was refused and has no state of its own (see
 // memory.KeyCollisionError).
 func (s *SQLiteStore) ListPendingSessions() ([]string, error) {
-	entries, err := os.ReadDir(s.dir)
+	entries, err := iox.ReadDir(s.dir)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}

@@ -4,7 +4,7 @@
  ******************************************************************************/
 
 // Package proc runs shell commands as jobs: each runs `sh -c` in its own
-// process group, writes its output (stdout and stderr interleaved) to a file
+// process group (on Windows, PowerShell in its own job object), writes its output (stdout and stderr interleaved) to a file
 // as it is produced, and is tracked until it ends, is stopped, or is found
 // lost after a restart. It knows nothing about agents or sessions: a job has
 // an owner string, and the caller decides what that means.
@@ -16,8 +16,8 @@
 // period. A record names a working directory inside Options.Root relative to
 // it, so the root and the log directory can be moved together.
 //
-// Jobs need Unix process groups. On other platforms New works but Start
-// returns ErrUnsupported (see Supported).
+// Jobs need Unix process groups or Windows job objects. On other platforms
+// New works but Start returns ErrUnsupported (see Supported).
 package proc
 
 import (
@@ -145,7 +145,7 @@ type Options struct {
 // Spec describes a command to start.
 type Spec struct {
 	Owner   string // required
-	Command string // run as `sh -c Command`; required
+	Command string // run as `sh -c Command` (PowerShell on Windows); required
 	Dir     string // working directory; "" is the manager's process directory
 	// Env is the child's environment. Nil inherits this process's
 	// environment (as os/exec does); an empty slice gives an empty one.

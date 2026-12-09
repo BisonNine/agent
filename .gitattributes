@@ -1,0 +1,9 @@
+# Test data is compared byte for byte, so it keeps LF line endings on every
+# platform.
+**/testdata/** text eol=lf
+
+# gofmt requires LF, so Go files keep LF on every platform.
+*.go text eol=lf
+
+# Shell scripts run under bash, which fails on CRLF.
+*.sh text eol=lf

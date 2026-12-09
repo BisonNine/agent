@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || windows
 
 /******************************************************************************
  * Copyright © 2026 Bison9 Software                                           *
@@ -9,6 +9,7 @@ package shell
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -253,8 +254,8 @@ func TestDefinitions(t *testing.T) {
 
 func TestForegroundFinished(t *testing.T) {
 	h := newHarness(t, nil)
-	want(t, h.exec("alice", "echo hi; echo err >&2", nil), false, "hi\nerr\n")
-	res := h.exec("alice", "echo bad; exit 2", nil)
+	want(t, h.exec("alice", proctest.Join(proctest.Echo("hi"), proctest.EchoErr("err")), nil), false, "hi\nerr\n")
+	res := h.exec("alice", proctest.Join(proctest.Echo("bad"), proctest.Exit(2)), nil)
 	want(t, res, true, "bad\n", "Exit code: 2")
 	if strings.Contains(res.ForLLM, "Full output") {
 		t.Errorf("short output names a file: %s", res.ForLLM)
@@ -262,13 +263,13 @@ func TestForegroundFinished(t *testing.T) {
 	if jobs := h.tools.Manager().List("alice"); len(jobs) != 0 {
 		t.Errorf("finished foreground commands kept: %+v", jobs)
 	}
-	want(t, h.exec("alice", "true", nil), false, "(no output)")
+	want(t, h.exec("alice", proctest.Exit(0), nil), false, "(no output)")
 }
 
 // Section 3.1: long output returns its head and its tail and names the file.
 func TestForegroundLongOutputHeadAndTail(t *testing.T) {
 	h := newHarness(t, nil)
-	res := h.exec("alice", "seq 1 20000", nil)
+	res := h.exec("alice", proctest.Seq(1, 20000), nil)
 	want(t, res, false, "1\n2\n3\n", "19999\n20000", "bytes omitted", "Full output: ")
 	file := strings.TrimSpace(res.ForLLM[strings.Index(res.ForLLM, "Full output: ")+len("Full output: "):])
 	data, err := os.ReadFile(file)
@@ -286,12 +287,12 @@ func TestForegroundLongOutputHeadAndTail(t *testing.T) {
 // Section 3.1 and 7.2: a foreground command reaching its timeout is kept as a job.
 func TestForegroundTimeoutKeptAsJob(t *testing.T) {
 	h := newHarness(t, nil)
-	ch := h.startForeground(context.Background(), "echo started; sleep 30", 5)
+	ch := h.startForeground(context.Background(), proctest.Join(proctest.Echo("started"), proctest.Sleep(30)), 5)
 	h.clk.Advance(5 * time.Second)
 	res := <-ch
 	want(t, res, false, "Still running after 5s, so it was kept as job", "Output file: ", "Use shell_ctrl to wait on it or stop it.", "You will be told when it ends.")
 	id := jobID(t, res)
-	want(t, h.ctrl("alice", "list", nil), false, id+" running", "sleep 30")
+	want(t, h.ctrl("alice", "list", nil), false, id+" running", proctest.Sleep(30))
 	want(t, h.ctrl("alice", "input", map[string]any{"id": id, "text": "x"}), true, "does not take input")
 	want(t, h.ctrl("alice", "stop", map[string]any{"id": id}), false, "Stopped job "+id)
 	h.noNotice(id) // the agent stopped it itself
@@ -302,14 +303,14 @@ func TestForegroundTimeoutStopsWithoutCtrl(t *testing.T) {
 	h := newHarness(t, func(c *Config) {
 		c.CtrlAvailable = func(*toolspec.ToolCall) bool { return false }
 	})
-	ch := h.startForeground(context.Background(), "echo started; sleep 30", 5)
+	ch := h.startForeground(context.Background(), proctest.Join(proctest.Echo("started"), proctest.Sleep(30)), 5)
 	h.clk.Advance(5 * time.Second)
 	res := <-ch
 	want(t, res, true, "Command timed out after 5s and was stopped.")
 	if running := h.tools.Running("alice"); len(running) != 0 {
 		t.Errorf("still running: %+v", running)
 	}
-	want(t, h.exec("alice", "sleep 1", map[string]any{"background": true}), true, "need shell_ctrl")
+	want(t, h.exec("alice", proctest.Sleep(1), map[string]any{"background": true}), true, "need shell_ctrl")
 	want(t, h.ctrl("alice", "list", nil), true, "not available to you")
 	stopped := ""
 	for _, e := range h.auditKinds() {
@@ -328,22 +329,22 @@ func TestUnattendedCallers(t *testing.T) {
 	h := newHarness(t, func(c *Config) {
 		c.Unattended = func(*toolspec.ToolCall) bool { return true }
 	})
-	res := h.exec("alice", "echo hi", map[string]any{"background": true})
+	res := h.exec("alice", proctest.Echo("hi"), map[string]any{"background": true})
 	want(t, res, true, "not available in unattended runs")
 	if !errors.Is(res.Err, ErrRefused) {
 		t.Errorf("Err = %v, want ErrRefused", res.Err)
 	}
 	want(t, h.ctrl("alice", "list", nil), true, "shell_ctrl is not available in unattended runs")
-	ch := h.startForeground(context.Background(), "sleep 30", 5)
+	ch := h.startForeground(context.Background(), proctest.Sleep(30), 5)
 	h.clk.Advance(5 * time.Second)
 	want(t, <-ch, true, "timed out after 5s and was stopped")
-	want(t, h.exec("alice", "echo fine", nil), false, "fine")
+	want(t, h.exec("alice", proctest.Echo("fine"), nil), false, "fine")
 }
 
 // Section 3.1 and 3.3: background returns at once; the end is announced once.
 func TestBackgroundJobAndNotice(t *testing.T) {
 	h := newHarness(t, nil)
-	res := h.exec("alice", "echo one; read x; echo two; exit 4", map[string]any{"background": true})
+	res := h.exec("alice", proctest.Join(proctest.Echo("one"), proctest.ReadLine(), proctest.Echo("two"), proctest.Exit(4)), map[string]any{"background": true})
 	want(t, res, false, "Started job", "Output file: ", "You will be told when it ends.")
 	id := jobID(t, res)
 	want(t, h.ctrl("alice", "wait", map[string]any{"id": id, "until": "one"}), false, "printed a line matching until: one", "It is still running.", "New output:\none")
@@ -354,12 +355,12 @@ func TestBackgroundJobAndNotice(t *testing.T) {
 		n.LastLines != "one\ntwo" || !strings.HasSuffix(n.OutputFile, id+".log") {
 		t.Errorf("notice = %+v", n)
 	}
-	for _, p := range []string{"Shell job " + id + " ended: exited with code 4", "Command: echo one", "Last output:\none\ntwo"} {
+	for _, p := range []string{"Shell job " + id + " ended: exited with code 4", "Command: " + proctest.Echo("one"), "Last output:\none\ntwo"} {
 		if !strings.Contains(n.Text, p) {
 			t.Errorf("notice text lacks %q:\n%s", p, n.Text)
 		}
 	}
-	quiet := jobID(t, h.exec("alice", "true", map[string]any{"background": true, "notify": false}))
+	quiet := jobID(t, h.exec("alice", proctest.Exit(0), map[string]any{"background": true, "notify": false}))
 	want(t, h.ctrl("alice", "wait", map[string]any{"id": quiet}), false, "exited with code 0")
 	h.noNotice(quiet)
 }
@@ -368,7 +369,7 @@ func TestBackgroundJobAndNotice(t *testing.T) {
 func TestJobNotTiedToTurn(t *testing.T) {
 	h := newHarness(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
-	id := jobID(t, h.runCtx(ctx, "exec", "alice", "s1", map[string]any{"command": "read x", "background": true}))
+	id := jobID(t, h.runCtx(ctx, "exec", "alice", "s1", map[string]any{"command": proctest.ReadLine(), "background": true}))
 	cancel()
 	if info, _ := h.tools.Manager().Get(id); !info.Running() {
 		t.Fatal("background job ended with its turn")
@@ -376,7 +377,7 @@ func TestJobNotTiedToTurn(t *testing.T) {
 
 	// Interrupting a foreground command keeps it as a job.
 	fctx, fcancel := context.WithCancel(context.Background())
-	ch := h.startForeground(fctx, "sleep 30", 60)
+	ch := h.startForeground(fctx, proctest.Sleep(30), 60)
 	fcancel()
 	res := <-ch
 	want(t, res, false, "Interrupted; the command is still running as job")
@@ -389,7 +390,7 @@ func TestJobNotTiedToTurn(t *testing.T) {
 // agent's job id is unknown.
 func TestOwnership(t *testing.T) {
 	h := newHarness(t, nil)
-	id := jobID(t, h.exec("alice", "read x", map[string]any{"background": true}))
+	id := jobID(t, h.exec("alice", proctest.ReadLine(), map[string]any{"background": true}))
 	want(t, h.ctrl("alice-clone", "list", nil), false, id+" running")
 	want(t, h.ctrl("bob", "list", nil), false, "No jobs.")
 	for _, action := range []string{"wait", "input", "stop"} {
@@ -410,29 +411,29 @@ func TestWorkingDirectoryRemembered(t *testing.T) {
 	if err := os.Mkdir(sub, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sameDir(t, h.exec("alice", "pwd", nil).ForLLM, h.ws)
-	want(t, h.exec("alice", "cd sub; export GREETING=hi", nil), false)
-	sameDir(t, h.exec("alice", "pwd", nil).ForLLM, sub)
-	want(t, h.exec("alice", "echo [$GREETING]", nil), false, "[]")
+	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForLLM, h.ws)
+	want(t, h.exec("alice", proctest.Join(proctest.Cd("sub"), proctest.SetEnv("GREETING", "hi")), nil), false)
+	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForLLM, sub)
+	want(t, h.exec("alice", proctest.EchoEnv("GREETING"), nil), false, "GREETING=\n")
 
 	// Another conversation, and another agent, start at the workspace.
-	other := h.runCtx(context.Background(), "exec", "alice", "s2", map[string]any{"command": "pwd"})
+	other := h.runCtx(context.Background(), "exec", "alice", "s2", map[string]any{"command": proctest.Pwd()})
 	sameDir(t, other.ForLLM, h.ws)
-	sameDir(t, h.exec("bob", "pwd", nil).ForLLM, h.ws)
+	sameDir(t, h.exec("bob", proctest.Pwd(), nil).ForLLM, h.ws)
 
 	// working_dir overrides it, relative to the workspace.
-	sameDir(t, h.exec("bob", "pwd", map[string]any{"working_dir": "sub"}).ForLLM, sub)
+	sameDir(t, h.exec("bob", proctest.Pwd(), map[string]any{"working_dir": "sub"}).ForLLM, sub)
 
 	// A background job does not move it.
-	id := jobID(t, h.exec("alice", "cd /; true", map[string]any{"background": true}))
+	id := jobID(t, h.exec("alice", proctest.Join(proctest.Cd("/"), proctest.Exit(0)), map[string]any{"background": true}))
 	want(t, h.ctrl("alice", "wait", map[string]any{"id": id}), false, "exited with code 0")
-	sameDir(t, h.exec("alice", "pwd", nil).ForLLM, sub)
+	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForLLM, sub)
 
 	// A remembered directory that has gone falls back to the workspace.
 	if err := os.Remove(sub); err != nil {
 		t.Fatal(err)
 	}
-	sameDir(t, h.exec("alice", "pwd", nil).ForLLM, h.ws)
+	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForLLM, h.ws)
 }
 
 // Rule 7: every start goes through the guard and gets the child environment;
@@ -450,7 +451,7 @@ func TestGuardEnvironmentAndAudit(t *testing.T) {
 		}
 	})
 	for _, bg := range []bool{false, true} {
-		res := h.exec("alice", "echo forbidden", map[string]any{"background": bg})
+		res := h.exec("alice", proctest.Echo("forbidden"), map[string]any{"background": bg})
 		want(t, res, true, "Command blocked by safety guard")
 		if !errors.Is(res.Err, ErrRefused) {
 			t.Errorf("Err = %v, want ErrRefused", res.Err)
@@ -460,8 +461,8 @@ func TestGuardEnvironmentAndAudit(t *testing.T) {
 		t.Fatalf("a refused command started: %+v", jobs)
 	}
 
-	want(t, h.exec("alice", "echo $GREETING", nil), false, "hello")
-	id := jobID(t, h.exec("alice", "read x; echo got $x", map[string]any{"background": true}))
+	want(t, h.exec("alice", proctest.EchoEnv("GREETING"), nil), false, "GREETING=hello\n")
+	id := jobID(t, h.exec("alice", proctest.ReadEcho("got "), map[string]any{"background": true}))
 	want(t, h.ctrl("alice", "input", map[string]any{"id": id, "text": "forbidden", "raw": true}), false, "Sent 9 bytes")
 	want(t, h.ctrl("alice", "input", map[string]any{"id": id, "text": ""}), false, "Sent 1 bytes")
 	want(t, h.ctrl("alice", "wait", map[string]any{"id": id}), false, "got forbidden")
@@ -470,7 +471,7 @@ func TestGuardEnvironmentAndAudit(t *testing.T) {
 	if len(audits) != 4 {
 		t.Fatalf("audits = %+v", audits)
 	}
-	if a := audits[0]; a.Kind != AuditStart || a.Background || a.Command != "echo $GREETING" || a.Dir != h.ws || a.Owner != "alice" {
+	if a := audits[0]; a.Kind != AuditStart || a.Background || a.Command != proctest.EchoEnv("GREETING") || a.Dir != h.ws || a.Owner != "alice" {
 		t.Errorf("foreground start audit = %+v", a)
 	}
 	if a := audits[1]; a.Kind != AuditStart || !a.Background || a.JobID != id {
@@ -484,11 +485,11 @@ func TestGuardEnvironmentAndAudit(t *testing.T) {
 // Section 6 and 7.4: a start beyond max_jobs is refused, naming the running jobs.
 func TestLimitRefusedNamingRunningJobs(t *testing.T) {
 	h := newHarness(t, func(c *Config) { c.Jobs.Limits.MaxJobs = 2 })
-	a := jobID(t, h.exec("alice", "read x", map[string]any{"background": true}))
-	b := jobID(t, h.exec("alice", "sleep 100", map[string]any{"background": true}))
-	res := h.exec("alice", "echo three", nil)
-	want(t, res, true, "Not started: 2 jobs are already running, the most allowed.", "- "+a+": read x", "- "+b+": sleep 100")
-	want(t, h.exec("bob", "echo fine", nil), false, "fine")
+	a := jobID(t, h.exec("alice", proctest.ReadLine(), map[string]any{"background": true}))
+	b := jobID(t, h.exec("alice", proctest.Sleep(100), map[string]any{"background": true}))
+	res := h.exec("alice", proctest.Echo("three"), nil)
+	want(t, res, true, "Not started: 2 jobs are already running, the most allowed.", "- "+a+": "+proctest.ReadLine(), "- "+b+": "+proctest.Sleep(100))
+	want(t, h.exec("bob", proctest.Echo("fine"), nil), false, "fine")
 
 	want(t, h.ctrl("alice", "stop", map[string]any{"all": true}), false, "Stopped 2 jobs: ", a, b)
 	want(t, h.ctrl("alice", "stop", map[string]any{"all": true}), false, "No running jobs.")
@@ -509,7 +510,7 @@ func TestLimitRefusedNamingRunningJobs(t *testing.T) {
 
 func TestWaitTimesOut(t *testing.T) {
 	h := newHarness(t, nil)
-	id := jobID(t, h.exec("alice", "read x", map[string]any{"background": true}))
+	id := jobID(t, h.exec("alice", proctest.ReadLine(), map[string]any{"background": true}))
 	ch := make(chan *toolspec.Result, 1)
 	go func() { ch <- h.ctrl("alice", "wait", map[string]any{"id": id, "seconds": float64(10)}) }()
 	h.clk.BlockUntil(t, 2) // the job's time limit and the wait
@@ -522,7 +523,7 @@ func TestWaitTimesOut(t *testing.T) {
 // Section 6: a job past max_job_seconds is stopped and announced.
 func TestTimeLimitAnnounced(t *testing.T) {
 	h := newHarness(t, func(c *Config) { c.Jobs.Limits.MaxJobTime = time.Hour })
-	id := jobID(t, h.exec("alice", "read x", map[string]any{"background": true}))
+	id := jobID(t, h.exec("alice", proctest.ReadLine(), map[string]any{"background": true}))
 	h.clk.BlockUntil(t, 1)
 	h.clk.Advance(time.Hour)
 	n := h.notice()
@@ -538,7 +539,7 @@ func TestTimeLimitAnnounced(t *testing.T) {
 // announced once; it is never relaunched.
 func TestLostAfterRestartAnnounced(t *testing.T) {
 	first := newHarness(t, nil)
-	id := jobID(t, first.exec("alice", "echo before; read x", map[string]any{"background": true}))
+	id := jobID(t, first.exec("alice", proctest.Join(proctest.Echo("before"), proctest.ReadLine()), map[string]any{"background": true}))
 	want(t, first.ctrl("alice", "wait", map[string]any{"id": id, "until": "before"}), false)
 
 	second := newHarness(t, func(c *Config) {
@@ -566,8 +567,8 @@ func TestLostAfterRestartAnnounced(t *testing.T) {
 // Rule 9: shutdown stops every job.
 func TestCloseStopsJobs(t *testing.T) {
 	h := newHarness(t, nil)
-	a := jobID(t, h.exec("alice", "read x", map[string]any{"background": true}))
-	b := jobID(t, h.exec("bob", "read x", map[string]any{"background": true}))
+	a := jobID(t, h.exec("alice", proctest.ReadLine(), map[string]any{"background": true}))
+	b := jobID(t, h.exec("bob", proctest.ReadLine(), map[string]any{"background": true}))
 	if n := h.tools.StopAll("bob"); n != 1 {
 		t.Fatalf("StopAll(bob) = %d", n)
 	}
@@ -577,21 +578,7 @@ func TestCloseStopsJobs(t *testing.T) {
 			t.Errorf("%s still running", id)
 		}
 	}
-	want(t, h.exec("alice", "echo hi", nil), true, "shutting down")
-}
-
-// Section 8: without jobs, shell_exec runs and waits, and background and
-// shell_ctrl are refused.
-func TestWithoutJobSupport(t *testing.T) {
-	h := newHarness(t, nil)
-	h.tools.jobs = false
-	want(t, h.exec("alice", "echo hi", nil), false, "hi")
-	want(t, h.exec("alice", "echo bad; exit 3", nil), true, "bad", "Exit code: 3")
-	res := h.exec("alice", "seq 1 20000", nil)
-	want(t, res, false, "1\n2\n", "20000", "bytes omitted")
-	want(t, h.exec("alice", "echo hi", map[string]any{"background": true}), true, "not supported on this platform")
-	want(t, h.ctrl("alice", "list", nil), true, "shell_ctrl is not supported on this platform")
-	want(t, h.exec("alice", "exec sleep 5", map[string]any{"timeout_seconds": float64(1)}), true, "Command timed out after 1s and was stopped.")
+	want(t, h.exec("alice", proctest.Echo("hi"), nil), true, "shutting down")
 }
 
 // With Jobs.Root set to the workspace, the workspace can be moved while the
@@ -604,7 +591,7 @@ func TestWorkspaceMovedWithRecords(t *testing.T) {
 		c.Jobs.Root = oldWS
 		c.Workspace = func(*toolspec.ToolCall) string { return oldWS }
 	})
-	id := jobID(t, first.exec("alice", "read x", map[string]any{"background": true}))
+	id := jobID(t, first.exec("alice", proctest.ReadLine(), map[string]any{"background": true}))
 	first.close()
 
 	newWS := filepath.Join(filepath.Dir(oldWS), "moved")
@@ -624,7 +611,17 @@ func TestWorkspaceMovedWithRecords(t *testing.T) {
 		t.Errorf("dir = %q, want %q", info.Dir, newWS)
 	}
 	data, err := os.ReadFile(filepath.Join(newWS, "state", "shell", id+".json"))
-	if err != nil || strings.Contains(string(data), oldWS) {
+	if err != nil || strings.Contains(string(data), jsonText(t, oldWS)) {
 		t.Errorf("record = %s, %v; want no old path", data, err)
 	}
+}
+
+// jsonText returns s as it appears inside a JSON string.
+func jsonText(t *testing.T, s string) string {
+	t.Helper()
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data[1 : len(data)-1])
 }

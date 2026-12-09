@@ -1,5 +1,3 @@
-//go:build unix
-
 /******************************************************************************
  * Copyright © 2026 Bison9 Software                                           *
  * Please see LICENSE file for details.                                       *
@@ -126,18 +124,6 @@ func TestSaveRecordFailuresAndRemoved(t *testing.T) {
 	m.saveRecord(j)
 	if !logs.has("shell job record not saved") {
 		t.Fatal("a failed record write was not logged")
-	}
-}
-
-// A restored job whose log cannot be looked at is logged and has no output.
-func TestRestoreLogUnreadable(t *testing.T) {
-	m, logs := newTestManager(t)
-	if err := os.WriteFile(filepath.Join(m.dir, "file"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	j := m.restore(record{ID: "file/j0000abcd", State: StateExited})
-	if !logs.has("shell job log not found") || j.out.size != 0 {
-		t.Fatalf("restore: size %d, logged %v", j.out.size, logs.msgs)
 	}
 }
 

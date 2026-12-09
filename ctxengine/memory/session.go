@@ -63,17 +63,21 @@ type CompactionState struct {
 // sanitizeKey converts a session key to a safe filename component.
 // Replaces ':' with '_' (session key separator) and '/' and '\' with '_'
 // so composite IDs (e.g. Telegram forum "chatID/threadID", Slack "channel/thread_ts")
-// do not create subdirectories or break on Windows.
+// do not create subdirectories or break on Windows. On Windows it then
+// applies sanitizeKeyForOS.
 func sanitizeKey(key string) string {
 	s := strings.ReplaceAll(key, ":", "_")
 	s = strings.ReplaceAll(s, "/", "_")
 	s = strings.ReplaceAll(s, "\\", "_")
-	return s
+	return sanitizeKeyForOS(s)
 }
 
 // SanitizeSessionKey is the single filename rule for every per-session file:
-// ':' '/' '\' become '_'. Every package that names a session file must use it
-// rather than carry a copy.
+// ':' '/' '\' become '_'. On Windows the characters it forbids in a file name
+// (< > " | ? * and control characters) also become '_', and a key that is a
+// reserved device name (CON, NUL, COM1, ...) is prefixed with '_'. Every
+// package that names a session file must use it rather than carry a copy.
+// Keys that map to one file are refused as a KeyCollisionError.
 func SanitizeSessionKey(key string) string { return sanitizeKey(key) }
 
 // archiveSuffix is the file extension of a per-session database.
@@ -106,7 +110,7 @@ func ArchivePath(dir, sessionKey string) string {
 // logger receives what closing an archive reports, tagged with the component
 // "memory"; nil discards.
 func ListSessions(dir string, logger *slog.Logger) ([]string, error) {
-	entries, err := os.ReadDir(dir)
+	entries, err := iox.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}

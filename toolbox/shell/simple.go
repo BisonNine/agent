@@ -10,8 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -28,22 +26,10 @@ const waitDelay = 2 * time.Second
 func (t *Tools) runSimple(ctx context.Context, command, dir string, env []string, timeout time.Duration) *toolspec.Result {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(cctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", command) //nolint:gosec // running the caller's command is the purpose; the guard screened it
-	} else {
-		cmd = exec.CommandContext(cctx, "sh", "-c", command) //nolint:gosec // running the caller's command is the purpose; the guard screened it
-	}
+	cmd := exec.CommandContext(cctx, "sh", "-c", command) //nolint:gosec // running the caller's command is the purpose; the guard screened it
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.WaitDelay = waitDelay
-	cmd.Cancel = func() error {
-		if runtime.GOOS == "windows" && cmd.Process != nil {
-			// Best effort for the children; the Kill below is what is reported.
-			exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run() //nolint:errcheck,gosec // fixed program and our own pid
-		}
-		return cmd.Process.Kill()
-	}
 	buf := &headTail{}
 	cmd.Stdout = buf
 	cmd.Stderr = buf
