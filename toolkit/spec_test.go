@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"go.bison9.com/agent/toolspec"
@@ -177,5 +178,61 @@ func TestContextValues(t *testing.T) {
 	if Channel(ctx) != "web" || ChatID(ctx) != "chat-42" ||
 		SessionKey(ctx) != "agent:alice:main" || AgentID(ctx) != "alice" {
 		t.Fatalf("values = %q %q %q %q", Channel(ctx), ChatID(ctx), SessionKey(ctx), AgentID(ctx))
+	}
+}
+
+func TestDocumentsCrossTheBridge(t *testing.T) {
+	doc := toolspec.Document{Name: "report.md", MIMEType: "text/markdown", Data: []byte("# Report")}
+
+	got := ResultFromSpec(&toolspec.Result{ForLLM: "ok", Documents: []toolspec.Document{doc}}, nil)
+	if len(got.Documents) != 1 || got.Documents[0].Name != "report.md" || string(got.Documents[0].Data) != "# Report" {
+		t.Fatalf("ResultFromSpec Documents = %+v", got.Documents)
+	}
+	back := ResultToSpec(got)
+	if len(back.Documents) != 1 || back.Documents[0].MIMEType != "text/markdown" {
+		t.Fatalf("ResultToSpec Documents = %+v", back.Documents)
+	}
+	if none := ResultFromSpec(&toolspec.Result{ForLLM: "ok"}, nil); none.Documents != nil {
+		t.Fatalf("a result with no document has Documents = %+v", none.Documents)
+	}
+
+	// Documents are payload for the host, never part of a serialised result.
+	raw, err := got.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "report.md") || strings.Contains(strings.ToLower(string(raw)), "documents") {
+		t.Fatalf("a serialised result carries its documents: %s", raw)
+	}
+}
+
+func TestFromSpec_DocumentOutput(t *testing.T) {
+	handler := func(*toolspec.ToolCall) (*toolspec.Result, error) { return &toolspec.Result{ForLLM: "ok"}, nil }
+
+	plain, ok := FromSpec("ns", toolspec.ToolDefinition{Name: "plain", Handler: handler}).(DocumentProducer)
+	if !ok {
+		t.Fatal("a FromSpec tool must be a DocumentProducer")
+	}
+	if out, declared := plain.DocumentOutput(); declared || out != (toolspec.DocumentOutput{}) {
+		t.Fatalf("a tool with no Document reports %+v, %v", out, declared)
+	}
+
+	// Every wrapper FromSpec returns reports the declaration.
+	for _, def := range []toolspec.ToolDefinition{
+		{Name: "doc"},
+		{Name: "doc", Async: true},
+		{Name: "doc", SessionScoped: true},
+		{Name: "doc", Async: true, SessionScoped: true},
+	} {
+		def.Handler = handler
+		def.Document = &toolspec.DocumentOutput{Deliver: toolspec.DeliverFile}
+		producer, ok := FromSpec("ns", def).(DocumentProducer)
+		if !ok {
+			t.Fatalf("async=%v session=%v: not a DocumentProducer", def.Async, def.SessionScoped)
+		}
+		out, declared := producer.DocumentOutput()
+		if !declared || out.Deliver != toolspec.DeliverFile {
+			t.Fatalf("async=%v session=%v: DocumentOutput = %+v, %v", def.Async, def.SessionScoped, out, declared)
+		}
 	}
 }

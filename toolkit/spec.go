@@ -36,6 +36,8 @@ func ResultFromSpec(r *toolspec.Result, err error) *Result {
 		Media:   r.Media,
 		Images:  r.Images,
 		Err:     r.Err,
+
+		Documents: r.Documents,
 	}
 	if err != nil {
 		out.IsError = true
@@ -65,6 +67,8 @@ func ResultToSpec(r *Result) *toolspec.Result {
 		Media:   r.Media,
 		Images:  r.Images,
 		Err:     r.Err,
+
+		Documents: r.Documents,
 	}
 }
 
@@ -114,6 +118,14 @@ func (t specBase) DiscoveryGroup() (group string, revealTogether bool) {
 	return t.def.Group, t.def.RevealTogether
 }
 
+// DocumentOutput reports the definition's Document declaration.
+func (t specBase) DocumentOutput() (toolspec.DocumentOutput, bool) {
+	if t.def.Document == nil {
+		return toolspec.DocumentOutput{}, false
+	}
+	return *t.def.Document, true
+}
+
 type specAsync struct{ specBase }
 
 func (t specAsync) ExecuteAsync(ctx context.Context, args map[string]any, cb AsyncCallback) *Result {
@@ -136,7 +148,7 @@ func (specAsyncSession) IsSessionScoped() bool { return true }
 // FromSpec returns def as a Tool published as "<ns>_<def.Name>", or as
 // def.Name when ns is empty. It implements AsyncExecutor when def.Async is
 // set, SessionScoped when def.SessionScoped is set, and DiscoveryGrouped
-// always.
+// and DocumentProducer always.
 func FromSpec(ns string, def toolspec.ToolDefinition) Tool {
 	b := specBase{ns: ns, def: def}
 	switch {

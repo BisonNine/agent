@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"go.bison9.com/agent/toolspec"
 )
 
 // Result is the structured return value of a tool call: what the model
@@ -52,6 +54,11 @@ type Result struct {
 	// with progressive discovery loads the deferred tools a result
 	// references.
 	ToolReferences []string `json:"tool_references,omitempty"`
+
+	// Documents are files the tool produced (a report, an export), for the
+	// host to save or deliver. ForLLM stays complete without them. Not
+	// serialised.
+	Documents []toolspec.Document `json:"-"`
 }
 
 // NewResult returns a basic Result carrying content for the model.
