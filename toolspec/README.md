@@ -23,6 +23,11 @@ type ToolProvider interface {
 - `ToolHandler` — `func(call *ToolCall) (*Result, error)`.
 - `ToolCall` — per-invocation bundle (ctx, args, agent/session/channel, async `Notify`).
 - `Result` — model-facing `ForLLM`, optional `ForUser`, plus `Silent`/`IsError`/`Async`/`Media`.
+  `Documents` carries files the tool produced (`Document`: a suggested name,
+  a MIME type and the bytes); the host decides where they go.
+- `DocumentOutput` on a `ToolDefinition` declares that the tool returns its
+  output as a document, with the delivery it prefers (`DeliverReturn`,
+  `DeliverShow`, `DeliverFile`).
 - `Deps` — dependency injection handed to a provider at construction.
 
 ## Stability

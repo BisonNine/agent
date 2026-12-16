@@ -104,3 +104,16 @@ func TestDefaultAllowed(t *testing.T) {
 		})
 	}
 }
+
+func TestValidDelivery(t *testing.T) {
+	for _, s := range []string{DeliverReturn, DeliverShow, DeliverFile} {
+		if !ValidDelivery(s) {
+			t.Errorf("ValidDelivery(%q) = false", s)
+		}
+	}
+	for _, s := range []string{"", "File", "save", "send"} {
+		if ValidDelivery(s) {
+			t.Errorf("ValidDelivery(%q) = true", s)
+		}
+	}
+}

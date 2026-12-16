@@ -8,6 +8,22 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Tools can return files. `toolspec.Result` and `toolkit.Result` have a new
+  field `Documents` (`toolspec.Document`: a suggested file name, a MIME type
+  and the bytes), carried across `toolkit.ResultFromSpec` and
+  `ResultToSpec`. A tool supplies the content and never chooses a path; the
+  host decides whether to save a document, show its text to the user or
+  send it as a file. `ForLLM` must stay complete without the documents, so
+  a host that ignores the field behaves as before. The field is left out of
+  a result's JSON.
+- `toolspec.ToolDefinition.Document` (`*toolspec.DocumentOutput`) declares
+  that a tool returns its output as a document and names the delivery it
+  prefers: `toolspec.DeliverReturn`, `DeliverShow` or `DeliverFile`
+  (`toolspec.ValidDelivery` checks a value). Tools made by
+  `toolkit.FromSpec` report it through the new `toolkit.DocumentProducer`
+  interface. Nothing in the SDK acts on it: a host uses it to offer the
+  model a delivery choice.
+
 - Windows support. Shell jobs (`toolbox/shell/proc`) now run on Windows,
   in PowerShell; stopping a job ends it at once, with everything it
   started. The shell tool on Windows therefore runs every command as a job,

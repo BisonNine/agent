@@ -48,6 +48,51 @@ type Result struct {
 	Media   []string `json:"media,omitempty"`  // media-store refs (host resolves)
 	Images  []string `json:"images,omitempty"` // base64 "data:<mime>;base64,…" URIs for the model to view (host delivers to vision-capable models)
 	Err     error    `json:"-"`                // internal detail; not the control-flow signal
+	// Documents are files the tool produced (a report, an export), for the
+	// host to save or deliver; see Document. ForLLM stays complete without
+	// them, so a host that ignores them loses nothing. Not serialised.
+	Documents []Document `json:"-"`
+}
+
+// Document is one file a tool produced. The tool supplies the content and
+// suggests a name; it never chooses where the file goes. The host decides
+// that: it may save the document, show its text to the user, send it to the
+// user as a file, or ignore it. A host that delivers a document may give
+// the model a short note in place of ForLLM.
+type Document struct {
+	// Name is the suggested file name, with its extension ("report.md"). A
+	// hint only: the host makes it safe and may change it.
+	Name string
+	// MIMEType is the content type ("text/markdown").
+	MIMEType string
+	// Data is the content.
+	Data []byte
+}
+
+// What a host does with a tool's document, as DocumentOutput.Deliver and as
+// the choice a host offers the model for a call.
+const (
+	// DeliverReturn gives the tool's output to the model, as for a tool with
+	// no document.
+	DeliverReturn = "return"
+	// DeliverShow shows the document's text to the user.
+	DeliverShow = "show"
+	// DeliverFile sends the document to the user as a file.
+	DeliverFile = "file"
+)
+
+// ValidDelivery reports whether s is one of the Deliver values.
+func ValidDelivery(s string) bool {
+	return s == DeliverReturn || s == DeliverShow || s == DeliverFile
+}
+
+// DocumentOutput declares that a tool returns its output as a document
+// (Result.Documents) as well as in ForLLM, so a host can offer the model a
+// choice of delivery for each call.
+type DocumentOutput struct {
+	// Deliver is the delivery the tool asks for when the call names none:
+	// one of the Deliver values, or "" for the host's default.
+	Deliver string
 }
 
 // ToolCall bundles everything one invocation needs. It is per-call and never
@@ -117,6 +162,10 @@ type ToolDefinition struct {
 	// (e.g. one service's tools) is unlocked in a single search instead of one tool
 	// at a time. Hosts without progressive discovery ignore it.
 	RevealTogether bool
+
+	// Document declares that the tool returns its output as a document; nil
+	// means it does not. See DocumentOutput.
+	Document *DocumentOutput
 }
 
 // Schema returns the tool's JSON Schema: RawSchema verbatim when set, otherwise

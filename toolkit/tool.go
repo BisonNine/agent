@@ -5,7 +5,11 @@
 
 package toolkit
 
-import "context"
+import (
+	"context"
+
+	"go.bison9.com/agent/toolspec"
+)
 
 // Tool is the interface every tool implements.
 type Tool interface {
@@ -65,6 +69,14 @@ type ExternalNamer interface {
 // RevealTogether through it.
 type DiscoveryGrouped interface {
 	DiscoveryGroup() (group string, revealTogether bool)
+}
+
+// DocumentProducer is implemented by tools that can say whether they return
+// their output as a document (Result.Documents): the definitions FromSpec
+// wraps report toolspec's Document through it. ok is false for a tool that
+// returns none.
+type DocumentProducer interface {
+	DocumentOutput() (out toolspec.DocumentOutput, ok bool)
 }
 
 // ToolToSchema returns tool's definition in the OpenAI function form
