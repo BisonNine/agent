@@ -27,7 +27,7 @@ func TestSearchTool_RegexMode(t *testing.T) {
 		wantText string
 		wantRefs []string
 	}{
-		{name: "missing query", args: map[string]any{"regex": true}, wantErr: "Missing or invalid 'query'"},
+		{name: "missing query", args: map[string]any{"regex": true}, wantErr: `"query" is required`},
 		{name: "invalid syntax", args: map[string]any{"query": "[unclosed", "regex": true}, wantErr: "Invalid regex pattern syntax"},
 		{name: "no match", args: map[string]any{"query": "alien", "regex": true}, wantText: "No tools found matching"},
 		{
@@ -118,7 +118,8 @@ func TestMetaTools_ExactText(t *testing.T) {
 		{SearchToolName, map[string]any{"query": "zzz"}, "No tools found matching the query."},
 		{SearchToolName, map[string]any{"query": "(", "regex": true}, "Invalid regex pattern syntax: failed to compile regex pattern \"(\": error parsing regexp: missing closing ): `(?i)(`. Please fix your regex and try again."},
 		{SearchToolName, map[string]any{"query": strings.Repeat("a", 201), "regex": true}, "Pattern too long: max 200 characters allowed"},
-		{DetailsToolName, map[string]any{}, "Missing or invalid 'name' argument. Pass an exact tool name from search_tools."},
+		{DetailsToolName, map[string]any{}, `The call to get_tool_details was not run: "name" is required (Exact tool name from search_tools results). It takes: name (string, required). Correct the arguments and call it again.`},
+		{DetailsToolName, map[string]any{"name": ""}, "Missing or invalid 'name' argument. Pass an exact tool name from search_tools."},
 		{DetailsToolName, map[string]any{"name": "no_such_tool"}, `No tool named "no_such_tool". Use search_tools to find the correct name.`},
 	}
 	for _, tt := range tests {

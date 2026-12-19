@@ -103,7 +103,7 @@ func TestBearer_ListsTheCallersOwnTools(t *testing.T) {
 	if props, ok := bs["properties"].(map[string]any); !ok || props["b"] == nil || props["a"] != nil {
 		t.Errorf("Bob's schema = %v", bs)
 	}
-	if r := callT(t, h.mustClient("/mcp", h.bobTok), "lookup", nil); r.text != "bob ran" {
+	if r := callT(t, h.mustClient("/mcp", h.bobTok), "lookup", map[string]any{"b": 1}); r.text != "bob ran" {
 		t.Errorf("Bob's call = %+v", r)
 	}
 	if r := callT(t, h.mustClient("/mcp", h.bobTok), "alice_only", nil); !r.isError || r.text != toolkit.NotEnabledMessage("alice_only") {
@@ -114,7 +114,7 @@ func TestBearer_ListsTheCallersOwnTools(t *testing.T) {
 	if got := names(arg); !slices.Equal(got, []string{"alice_only", "lookup"}) || arg["lookup"].Description != "Alice's lookup" {
 		t.Errorf("/internal lists %v (%q)", got, arg["lookup"].Description)
 	}
-	if r := callT(t, h.mustClient("/internal", ""), "lookup", map[string]any{TokenArgument: h.bobTok}); r.text != "bob ran" {
+	if r := callT(t, h.mustClient("/internal", ""), "lookup", map[string]any{TokenArgument: h.bobTok, "b": 1}); r.text != "bob ran" {
 		t.Errorf("Bob's call on /internal = %+v", r)
 	}
 }

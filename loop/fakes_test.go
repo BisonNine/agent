@@ -137,7 +137,11 @@ type fakeEnv struct {
 	cm    *fakeContext
 	defs  []spawnllm.ToolDefinition
 	tools map[string]func(ctx context.Context, args map[string]any) *toolkit.Result
+	// exclusive names the tools that run alone in their batch.
+	exclusive map[string]bool
 }
+
+func (e *fakeEnv) exclusiveTool(name string) bool { return e.exclusive[name] }
 
 func (e *fakeEnv) toolDefs() []spawnllm.ToolDefinition { return e.defs }
 

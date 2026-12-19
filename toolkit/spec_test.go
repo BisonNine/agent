@@ -236,3 +236,28 @@ func TestFromSpec_DocumentOutput(t *testing.T) {
 		}
 	}
 }
+
+// A definition's Exclusive flag is reported through the Exclusive interface;
+// a tool without the interface is not exclusive.
+func TestFromSpec_Exclusive(t *testing.T) {
+	def := toolspec.ToolDefinition{Name: "edit", Handler: func(*toolspec.ToolCall) (*toolspec.Result, error) { return &toolspec.Result{ForLLM: "ok"}, nil }}
+	if IsExclusive(FromSpec("file", def)) {
+		t.Fatal("a definition without Exclusive is exclusive")
+	}
+	def.Exclusive = true
+	for _, variant := range []func(*toolspec.ToolDefinition){
+		func(*toolspec.ToolDefinition) {},
+		func(d *toolspec.ToolDefinition) { d.Async = true },
+		func(d *toolspec.ToolDefinition) { d.SessionScoped = true },
+		func(d *toolspec.ToolDefinition) { d.Async, d.SessionScoped = true, true },
+	} {
+		d := def
+		variant(&d)
+		if !IsExclusive(FromSpec("file", d)) {
+			t.Fatalf("Exclusive lost on %+v", d)
+		}
+	}
+	if IsExclusive(argsTool{name: "plain"}) {
+		t.Fatal("a tool without the interface is exclusive")
+	}
+}

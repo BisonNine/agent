@@ -166,6 +166,14 @@ type ToolDefinition struct {
 	// Document declares that the tool returns its output as a document; nil
 	// means it does not. See DocumentOutput.
 	Document *DocumentOutput
+
+	// Exclusive declares that a call of the tool must not overlap the other
+	// calls of the batch a model asked for: it changes what they read, or
+	// must see what the earlier ones did. A host that runs a batch in
+	// parallel starts it after every earlier call has ended and starts no
+	// later call until it has ended. Hosts that run calls one at a time
+	// ignore it.
+	Exclusive bool
 }
 
 // Schema returns the tool's JSON Schema: RawSchema verbatim when set, otherwise

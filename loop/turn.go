@@ -85,6 +85,9 @@ type turnTools interface {
 	// executeTool runs one tool call on ctx (the call's context): call is as
 	// BeforeTool left it, its Name the one the model called.
 	executeTool(ctx context.Context, call hook.ToolCall) *toolkit.Result
+	// exclusiveTool reports whether the tool a call of name resolves to asks
+	// to run alone in its batch (toolkit.Exclusive).
+	exclusiveTool(name string) bool
 }
 
 // turnSession is the session's context and store.

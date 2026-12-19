@@ -116,7 +116,8 @@ skips that compaction and logs an error.
 
 The engine's own behaviour is unchanged from the host it came from (sticky
 model per turn, fallback per call with cooldown skips, timeout and overflow
-retries, parallel tools with per-tool timeout and cancel grace, the
+retries, parallel tools with per-tool timeout and cancel grace (a tool that
+is `toolkit.Exclusive` runs alone in its batch, in call order), the
 repeated-batch stop, the empty-reply poke, `tool_choice: none` on the last
 step, prompt-token calibration).
 
