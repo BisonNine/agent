@@ -118,6 +118,9 @@ func (t specBase) DiscoveryGroup() (group string, revealTogether bool) {
 	return t.def.Group, t.def.RevealTogether
 }
 
+// IsExclusive reports the definition's Exclusive flag.
+func (t specBase) IsExclusive() bool { return t.def.Exclusive }
+
 // DocumentOutput reports the definition's Document declaration.
 func (t specBase) DocumentOutput() (toolspec.DocumentOutput, bool) {
 	if t.def.Document == nil {

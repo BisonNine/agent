@@ -97,6 +97,11 @@
 //     ToolCallStarted per call in the model's order; a ToolCallFinished per
 //     call as each ends; ToolBatchFinished once all have ended; then a
 //     ToolResultStored per result in the model's order as each is stored.
+//     The calls run in parallel, except a call of an exclusive tool
+//     (toolkit.Exclusive), which runs alone: after every earlier call of
+//     the batch has ended and before any later one starts. A call still
+//     waiting its turn when the turn is stopped is never run and gets
+//     InterruptedResult, like an abandoned call.
 //   - Every ToolCallStarted is followed by exactly one ToolCallFinished for
 //     the same call ID, before TurnFinished. A call that was refused,
 //     answered by BeforeTool, timed out, panicked or was abandoned by an

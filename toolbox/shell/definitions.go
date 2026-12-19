@@ -51,6 +51,10 @@ func (t *Tools) Definitions() []toolspec.ToolDefinition {
 			Hints:    &toolspec.ToolHints{Destructive: toolspec.Allow(true), OpenWorld: toolspec.Allow(true)},
 			Handler:  t.execHandler,
 			Category: "shell",
+			// A command must see what the batch's earlier calls did (a
+			// build after an edit), and the next command starts where this
+			// one ended.
+			Exclusive: true,
 		},
 		{
 			Name:        "ctrl",

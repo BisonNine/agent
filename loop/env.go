@@ -77,6 +77,24 @@ type gatedRegistry interface {
 	ExecuteGated(ctx context.Context, name string, args map[string]any, cb toolkit.AsyncCallback, gate toolkit.Gate) *toolkit.Result
 }
 
+// exclusiveTool reports whether name, as the model called it, is a tool that
+// runs alone in its batch. The tool is the one the latest model call was
+// offered, else the registry's current one; an unknown tool is not exclusive
+// (its call is refused without running anything).
+func (e *agentEnv) exclusiveTool(name string) bool {
+	e.mu.Lock()
+	snap := e.snap
+	e.mu.Unlock()
+	if snap == nil {
+		snap = e.snapshot()
+	}
+	if snap == nil {
+		return false
+	}
+	info, ok := snap.Lookup(name)
+	return ok && toolkit.IsExclusive(info.Tool)
+}
+
 // executeTool runs a call through the agent's gate, against the registry's
 // current contents (a tool removed since the model call is not found), on
 // the call's context with the call on it (hook.WithToolCall) and the host's

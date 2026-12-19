@@ -71,6 +71,25 @@ type DiscoveryGrouped interface {
 	DiscoveryGroup() (group string, revealTogether bool)
 }
 
+// Exclusive is implemented by tools whose calls must not overlap the other
+// calls of the batch a model asked for: a call that changes what other calls
+// read (a file write) or that must see what earlier calls did (a shell
+// command run after an edit). A dispatcher that runs a batch in parallel
+// starts such a call only once every earlier call of the batch has ended, and
+// starts no later call until it has ended, so the batch's exclusive calls
+// take effect in the order the model gave them. The definitions FromSpec
+// wraps report toolspec's Exclusive through it. A tool without it, or that
+// reports false, runs beside the others.
+type Exclusive interface {
+	IsExclusive() bool
+}
+
+// IsExclusive reports whether t asks to run alone in its batch (Exclusive).
+func IsExclusive(t Tool) bool {
+	x, ok := t.(Exclusive)
+	return ok && x.IsExclusive()
+}
+
 // DocumentProducer is implemented by tools that can say whether they return
 // their output as a document (Result.Documents): the definitions FromSpec
 // wraps report toolspec's Document through it. ok is false for a tool that

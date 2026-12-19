@@ -4,6 +4,55 @@ All notable changes to the Bison9 Agent SDK are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- A tool can ask to run alone in the batch of calls a model makes in one
+  response. `toolspec.ToolDefinition.Exclusive` declares it; tools made by
+  `toolkit.FromSpec` report it through the new `toolkit.Exclusive` interface
+  (`IsExclusive() bool`), which a host's own tools may implement, and
+  `toolkit.IsExclusive` reads it. Use it for a tool that changes what other
+  calls read (a file write) or that must see what earlier calls did (a
+  command run after an edit).
+- `toolkit.CheckArguments` compares a call's arguments with a tool's JSON
+  Schema and returns what is wrong, and `toolkit.ErrInvalidArguments` marks
+  a call refused for it.
+
+### Changed
+
+- The agent loop no longer starts every call of a batch at once. Calls
+  still run in parallel, except a call of an exclusive tool: it starts once
+  every earlier call of the batch has ended, and no later call starts until
+  it has ended, so exclusive calls take effect in the order the model gave
+  them. A call still waiting its turn when the turn is stopped is never
+  run; it ends with `hook.InterruptedResult`
+  (`ToolCallFinished.Interrupted`), as an abandoned call does. A batch with
+  no exclusive tool runs exactly as before. A host has nothing to change
+  unless it wants its own tools ordered: implement `toolkit.Exclusive` on
+  them.
+- The shell tool's `exec` is exclusive. Two commands a model asks for in
+  one response now run one after the other, in call order, instead of at
+  once, and a command starts only after the batch's earlier calls have
+  ended. Jobs started with `background` still run beside everything else.
+- Every call is checked against its tool's schema before the tool runs
+  (`Set.Execute`, `ExecuteGated` and the unattended forms, so the loop and
+  `mcphost` alike). A call is refused, without running the tool or asking
+  the gate, when its arguments were not a JSON object, when a required
+  argument is missing or null, or when a value cannot be read as the
+  declared type (a list or object for a string, number or boolean; an
+  object for a list; a list, number or boolean for an object; text that is
+  not a number or not true/false where one is declared). The result is an
+  error naming each problem, with the missing argument's description, and
+  listing the arguments the tool takes; its `Err` is
+  `ErrInvalidArguments`, it is logged at WARN with the argument names only,
+  and it is not counted in `Stats`. Numbers given as text, enums, ranges
+  and nested values are still the tool's to check. **What a host has to
+  do:** a tool that relied on being called without an argument its schema
+  lists as `required` must drop that name from `required`; a tool's own
+  "x is required" message is no longer reached for a missing argument, and
+  a test that expects it needs the new text.
+
 ## [0.2.7]
 
 ### Added

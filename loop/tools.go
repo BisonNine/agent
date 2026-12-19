@@ -29,15 +29,20 @@ type toolCallResult struct {
 	result *toolkit.Result
 }
 
-// executeToolCalls runs a batch of tool calls in parallel and returns their
-// results in call order. ToolCallStarted is emitted for every call, in call
-// order, before the first call runs; each call's ToolCallFinished as it
-// ends; ToolBatchFinished once all have ended. When the turn's context ends
-// (an interrupt or a cancel) the calls still running get cancelled contexts
-// and spec.cancelGrace to return; after that each is abandoned: it ends with
-// hook.InterruptedResult (ToolCallFinished.Interrupted), so the stored
-// transcript never holds a call without a result, and what it returns later
-// is dropped.
+// executeToolCalls runs a batch of tool calls and returns their results in
+// call order. Calls run in parallel, except a call of an exclusive tool
+// (toolkit.Exclusive): it starts once every earlier call of the batch has
+// ended, and no later call starts until it has ended, so a write never
+// overlaps another call and exclusive calls take effect in call order.
+// ToolCallStarted is emitted for every call, in call order, before the first
+// call runs; each call's ToolCallFinished as it ends; ToolBatchFinished once
+// all have ended. When the turn's context ends (an interrupt or a cancel)
+// the calls still running get cancelled contexts and spec.cancelGrace to
+// return; after that each is abandoned: it ends with hook.InterruptedResult
+// (ToolCallFinished.Interrupted), so the stored transcript never holds a
+// call without a result, and what it returns later is dropped. A call that
+// was still waiting its turn when the context ended is never run: it ends
+// the same way.
 func (e *engineTurn) executeToolCalls(ctx context.Context, calls []spawnllm.ToolCall) []toolCallResult {
 	b := &toolBatch{results: make([]toolCallResult, len(calls)), ended: make([]bool, len(calls)), calls: make([]hook.ToolCall, len(calls))}
 	for i, tc := range calls {
@@ -53,14 +58,31 @@ func (e *engineTurn) executeToolCalls(ctx context.Context, calls []spawnllm.Tool
 	if e.spec.toolTimeout != nil {
 		toolTimeout = e.spec.toolTimeout()
 	}
-	var wg sync.WaitGroup
-	for i := range calls {
-		wg.Go(func() { e.runToolCall(ctx, b, i, toolTimeout) })
+	exclusive := make([]bool, len(calls))
+	for i, tc := range calls {
+		exclusive[i] = e.spec.env.exclusiveTool(tc.Name)
 	}
 	done := make(chan struct{})
 	go func() {
-		wg.Wait()
-		close(done)
+		defer close(done)
+		// running are the calls started and not yet ended.
+		var running sync.WaitGroup
+		defer running.Wait()
+		for i := range calls {
+			if exclusive[i] {
+				running.Wait()
+			}
+			if ctx.Err() != nil {
+				// The turn was stopped: what has not started never does.
+				e.skipQueued(ctx, b, i)
+				return
+			}
+			if exclusive[i] {
+				e.runToolCall(ctx, b, i, toolTimeout)
+				continue
+			}
+			running.Go(func() { e.runToolCall(ctx, b, i, toolTimeout) })
+		}
 	}()
 	select {
 	case <-done:
@@ -126,6 +148,38 @@ func (e *engineTurn) abandon(ctx context.Context, b *toolBatch) {
 	for _, ev := range events {
 		e.logAt(slog.LevelWarn, "Tool call abandoned: it did not return after the turn was stopped",
 			e.turnFields(map[string]any{"agent_id": e.spec.agentID, "tool": ev.Call.Name, "grace": e.cancelGrace().String()}))
+		e.hooks.emit(ctx, ev)
+	}
+}
+
+// skipQueued ends every call of b from index from on that never started,
+// because the turn was stopped while it waited its turn, with
+// hook.InterruptedResult.
+func (e *engineTurn) skipQueued(ctx context.Context, b *toolBatch, from int) {
+	var events []hook.ToolCallFinished
+	b.mu.Lock()
+	for i := from; i < len(b.results); i++ {
+		if b.ended[i] {
+			continue
+		}
+		b.ended[i] = true
+		r := &b.results[i]
+		r.result = hook.InterruptedResult()
+		snapshot := *r.result
+		call := b.calls[i]
+		call.Arguments = maps.Clone(call.Arguments)
+		events = append(events, hook.ToolCallFinished{EventHeader: e.header(), Call: call, Result: &snapshot, Interrupted: true})
+	}
+	if len(events) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	b.emitting.Add(1)
+	b.mu.Unlock()
+	defer b.emitting.Done()
+	for _, ev := range events {
+		e.logAt(slog.LevelInfo, "Tool call not run: the turn was stopped before its turn in the batch",
+			e.turnFields(map[string]any{"agent_id": e.spec.agentID, "tool": ev.Call.Name}))
 		e.hooks.emit(ctx, ev)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -334,6 +335,8 @@ func (s *Set) pruneStatsLocked(st *catState) {
 //   - not granted to the set: NotEnabledMessage, an expected refusal
 //   - disabled in the catalogue or the set: `tool "x" is disabled`, an
 //     expected refusal (ErrToolDisabled)
+//   - arguments that do not fit the tool's schema (CheckArguments): what
+//     is wrong and what the tool takes (ErrInvalidArguments)
 //
 // The caller sets who the call is for on ctx (WithChat, WithSessionKey,
 // WithAgentID). Arguments are never logged.
@@ -387,6 +390,16 @@ func (s *Set) execute(ctx context.Context, st *catState, cfg *setConfig, name st
 	if !enabled(st, cfg, canonical) {
 		log.WarnContext(ctx, "Tool is disabled", "tool", canonical)
 		return ErrorResult(fmt.Sprintf("tool %q is disabled", name)).WithError(Refusal(ErrToolDisabled)), false
+	}
+	// Checked before the gate, so a call that cannot be meant is never put
+	// to a person for approval. Only the names of the arguments are logged.
+	if problems := CheckArguments(e.tool.Parameters(), args); len(problems) > 0 {
+		summary := strings.Join(problems, "; ")
+		if _, undecoded := args[rawArgument]; undecoded && len(args) == 1 {
+			summary = "the arguments were not a valid JSON object"
+		}
+		log.WarnContext(ctx, "Tool call refused: invalid arguments", "tool", name, "problems", summary)
+		return ErrorResult(invalidArgumentsText(name, e.tool.Parameters(), problems)).WithError(ErrInvalidArguments), false
 	}
 	if gate != nil {
 		// The gate's result is the caller's decision, and the caller's to

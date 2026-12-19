@@ -9,7 +9,15 @@ library.
 - `Tool` (`Name`, `Description`, `Parameters`, `Execute`) and its optional
   interfaces: `AsyncExecutor` (finishes later through a callback),
   `SessionScoped` (needs the session key), `ExternalNamer` (offered under
-  another name, as upstream MCP tools are) and `DiscoveryGrouped`.
+  another name, as upstream MCP tools are), `DiscoveryGrouped` and
+  `Exclusive` (its calls run alone in the batch a model asked for, in call
+  order: a file write, a shell command; `IsExclusive` reads it).
+- `CheckArguments(schema, args)`: what is wrong with a call's arguments.
+  Every `Execute` runs it before the gate and the tool and refuses a call
+  whose arguments were not a JSON object, lack a required argument or hold
+  a value the declared type cannot be read from (`ErrInvalidArguments`);
+  the model is told each problem and what the tool takes. Enums, ranges and
+  nested values stay the tool's to check.
 - `Result` and its constructors (`NewResult`, `SilentResult`,
   `AsyncResult`, `ErrorResult`, `UserResult`, `MediaResult`,
   `WithError`). `Refusal(err)` marks an expected refusal (a configured

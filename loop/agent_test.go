@@ -8,6 +8,7 @@ package loop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -503,5 +504,47 @@ func TestAgent_SubAgentTasksAreChildren(t *testing.T) {
 	}
 	if !h.Cancel(nil) || grandchild.Err() == nil {
 		t.Fatal("cancelling the task left its sub-agent's task running")
+	}
+}
+
+// A tool whose definition says Exclusive runs alone in its batch when the
+// agent's tools come from a toolkit registry: the edits a model asks for in
+// one response take effect in the order it gave them.
+func TestAgent_ExclusiveToolsRunInCallOrder(t *testing.T) {
+	f := newAgentFixture(t)
+	var mu sync.Mutex
+	active, overlaps := 0, 0
+	var order []string
+	handler := func(call *toolspec.ToolCall) (*toolspec.Result, error) {
+		mu.Lock()
+		if active != 0 {
+			overlaps++
+		}
+		active++
+		order = append(order, fmt.Sprint(call.Args["n"]))
+		mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+		mu.Lock()
+		active--
+		mu.Unlock()
+		return &toolspec.Result{ForLLM: "ok"}, nil
+	}
+	if err := f.reg.Add(toolspec.ToolDefinition{Name: "edit", Description: "edit", Handler: handler, Exclusive: true}); err != nil {
+		t.Fatal(err)
+	}
+	batch := make([]spawnllm.ToolCall, 0, 6)
+	want := make([]string, 0, 6)
+	for i := range 6 {
+		n := string(rune('1' + i))
+		want = append(want, n)
+		batch = append(batch, spawnllm.ToolCall{ID: "c" + n, Name: "edit", Arguments: map[string]any{"n": n}})
+	}
+	f.p.Script("w1", modelstest.Step{Response: &spawnllm.LLMResponse{ToolCalls: batch, FinishReason: "tool_calls"}}, modelstest.Reply("done"))
+	a := f.agent(t, nil)
+	if res := a.Run(context.Background(), "s1", hook.UserText("edit")).Wait(); res.Outcome != hook.OutcomeOK {
+		t.Fatalf("outcome = %v (%v)", res.Outcome, res.Err)
+	}
+	if overlaps != 0 || !slices.Equal(order, want) {
+		t.Fatalf("exclusive calls ran in order %v with %d overlaps, want %v and none", order, overlaps, want)
 	}
 }
