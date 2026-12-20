@@ -42,6 +42,8 @@ type fakeContext struct {
 	assembles int
 	// failAdd makes every add fail with this error.
 	failAdd error
+	// failAssemble makes every Assemble fail with this error.
+	failAssemble error
 	// failAfterForce makes every Assemble after a forced compression fail.
 	failAfterForce bool
 	// assembled is the history every Assembly returns.
@@ -82,6 +84,9 @@ func (f *fakeContext) Assemble(context.Context, ctxengine.AssembleRequest) (ctxe
 	defer f.mu.Unlock()
 	f.log = append(f.log, "assemble")
 	f.assembles++
+	if f.failAssemble != nil {
+		return ctxengine.Assembly{}, f.failAssemble
+	}
 	if f.failAfterForce && slices.Contains(f.log, "force") {
 		return ctxengine.Assembly{}, errors.New("assembly failed")
 	}

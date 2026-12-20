@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -82,6 +83,18 @@ func checkContract(t testing.TB, evs []hook.Event) {
 	if len(evs) > 1 {
 		if _, ok := evs[0].(hook.TurnStarted); !ok {
 			t.Errorf("first event of a started run is %T, want TurnStarted", evs[0])
+		}
+	}
+	stored, loops := 0, 0
+	for i, ev := range evs {
+		switch ev.(type) {
+		case hook.MessageStored:
+			stored++
+			if stored > 1 || loops > 0 || i == 0 {
+				t.Errorf("event %d: MessageStored again, after LoopStarted or first", i)
+			}
+		case hook.LoopStarted:
+			loops++
 		}
 	}
 	started := map[string]int{}
@@ -735,6 +748,65 @@ func testUnqueued(t testing.TB, factory Factory) {
 	}
 	if res := result(collect(t, r1)); res.Outcome != hook.OutcomeCancelled {
 		t.Fatalf("first run = %+v", res.TurnResult)
+	}
+}
+
+// testMessageStored: a turn whose message the agent stores has one
+// MessageStored, as the session holds the message and before the turn is
+// marked pending: after TurnStarted and BeforeTurn, before BeforeLoop and
+// LoopStarted. A run given AlreadyStored has none.
+func testMessageStored(t testing.TB, factory Factory) {
+	var mu sync.Mutex
+	var steps []string
+	step := func(s string) {
+		mu.Lock()
+		defer mu.Unlock()
+		steps = append(steps, s)
+	}
+	var f Fixture
+	f = newFixture(t, hook.Plugin{
+		Name: "watch",
+		BeforeTurn: func(context.Context, *hook.Turn) (*hook.TurnResult, error) {
+			step("BeforeTurn")
+			return nil, nil //nolint:nilnil // (nil, nil): the turn goes on
+		},
+		BeforeLoop: func(context.Context, *hook.Loop) error { step("BeforeLoop"); return nil },
+		OnEvent: func(_ context.Context, ev hook.Event) {
+			switch e := ev.(type) {
+			case hook.TurnStarted, hook.LoopStarted:
+				step(fmt.Sprintf("%T", e))
+			case hook.MessageStored:
+				history := f.Sessions.GetHistory("s1")
+				held := len(history) > 0 && history[len(history)-1].Content == e.Message.Text
+				pending, err := f.Sessions.ListPendingSessions()
+				step(fmt.Sprintf("%T %q held=%v pending=%v", e, e.Message.Text, held, err != nil || slices.Contains(pending, "s1")))
+			}
+		},
+	})
+	f.Provider.Script(PrimaryWire, modelstest.Reply("Hello, Bob."), modelstest.Reply("Again, Bob."))
+	a := build(t, factory, f)
+	evs := collect(t, a.Run(context.Background(), "s1", agent.UserText("Hello")))
+	if res := result(evs); res.Outcome != hook.OutcomeOK {
+		t.Fatalf("result = %+v", res.TurnResult)
+	}
+	if count[hook.MessageStored](evs) != 1 {
+		t.Fatalf("MessageStored %d times in %v", count[hook.MessageStored](evs), kinds(evs))
+	}
+	if ms, _ := first[hook.MessageStored](evs); ms.Message.Text != "Hello" {
+		t.Fatalf("MessageStored = %+v", ms)
+	}
+	mu.Lock()
+	got := slices.Clone(steps)
+	steps = nil
+	mu.Unlock()
+	want := []string{"hook.TurnStarted", "BeforeTurn", `hook.MessageStored "Hello" held=true pending=false`, "BeforeLoop", "hook.LoopStarted"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("order = %q, want %q", got, want)
+	}
+
+	evs = collect(t, a.Run(context.Background(), "s1", agent.UserText("Hello"), agent.AlreadyStored()))
+	if n := count[hook.MessageStored](evs); n != 0 || count[hook.LoopStarted](evs) != 1 {
+		t.Fatalf("a run given AlreadyStored: MessageStored %d times in %v", n, kinds(evs))
 	}
 }
 

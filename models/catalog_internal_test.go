@@ -70,6 +70,37 @@ func TestAdoptKeepsUnchangedClients(t *testing.T) {
 	}
 }
 
+// The host's ID is not part of what Adopt compares: a model whose ID alone
+// changed (one given an ID for the first time included) keeps its client
+// and is not listed as Changed, and Get returns the new ID; a model whose
+// definition changed with its ID is still Changed.
+func TestAdoptIgnoresModelID(t *testing.T) {
+	plain := modelspec.Model{ModelName: "plain", Model: "a", Provider: "p"}
+	renamed := modelspec.Model{ID: "a1b2c3", ModelName: "renamed", Model: "b", Provider: "p"}
+	changed := modelspec.Model{ID: "d4e5f6", ModelName: "changed", Model: "c", Provider: "p"}
+	c := httpCatalog(t, plain, renamed, changed)
+	plainBefore, renamedBefore, changedBefore := builtClient(t, c, "plain"), builtClient(t, c, "renamed"), builtClient(t, c, "changed")
+
+	plain.ID = "0a0b0c"
+	renamed.ID = "f00d42"
+	changed.ID, changed.Model = "", "c2"
+	d := c.Adopt(httpCatalog(t, plain, renamed, changed))
+	if !slices.Equal(d.Changed, []string{"changed"}) || d.Added != nil || d.Removed != nil {
+		t.Fatalf("diff = %+v", d)
+	}
+	if builtClient(t, c, "plain") != plainBefore || builtClient(t, c, "renamed") != renamedBefore {
+		t.Error("a model whose ID alone changed lost its client")
+	}
+	if builtClient(t, c, "changed") == changedBefore {
+		t.Error("a changed model kept its client")
+	}
+	for name, want := range map[string]string{"plain": "0a0b0c", "renamed": "f00d42", "changed": ""} {
+		if info, ok := c.Get(name); !ok || info.Model.ID != want {
+			t.Errorf("Get(%q).Model.ID = %q, want %q", name, info.Model.ID, want)
+		}
+	}
+}
+
 // swapSlot gives model name a slot that builds client.
 func swapSlot(t *testing.T, c *Catalog, name string, client spawnllm.LLMProvider) *clientSlot {
 	t.Helper()

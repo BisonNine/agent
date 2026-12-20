@@ -183,3 +183,35 @@ func TestCatalogReturnsCopies(t *testing.T) {
 		t.Fatal("the chain was changed through a copy")
 	}
 }
+
+// The catalogue stores a model's ID and gives it no meaning: models stay
+// keyed by name, two may carry the same ID, and Get returns each one's.
+func TestCatalogKeepsModelID(t *testing.T) {
+	c := models.New()
+	if err := c.AddProvider(modelspec.Provider{Name: "p", Protocol: "openai-chat", BaseURL: "https://x"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range []modelspec.Model{
+		{ID: "a1b2c3", ModelName: "alice", Model: "a", Provider: "p"},
+		{ID: "a1b2c3", ModelName: "bob", Model: "b", Provider: "p"},
+		{ModelName: "plain", Model: "c", Provider: "p"},
+	} {
+		if err := c.Add(m, models.For(models.Chat, i)); err != nil {
+			t.Fatalf("Add(%q): %v", m.ModelName, err)
+		}
+	}
+	if err := c.Add(modelspec.Model{ID: "d4e5f6", ModelName: "alice", Model: "x", Provider: "p"}); err == nil {
+		t.Fatal("a second model named alice was added under another ID")
+	}
+	if got := c.Names(); !slices.Equal(got, []string{"alice", "bob", "plain"}) {
+		t.Fatalf("names = %q", got)
+	}
+	if _, ok := c.Get("a1b2c3"); ok {
+		t.Fatal("Get found a model by its ID")
+	}
+	for name, want := range map[string]string{"alice": "a1b2c3", "bob": "a1b2c3", "plain": ""} {
+		if info, ok := c.Get(name); !ok || info.Model.ID != want {
+			t.Errorf("Get(%q).Model.ID = %q, want %q", name, info.Model.ID, want)
+		}
+	}
+}

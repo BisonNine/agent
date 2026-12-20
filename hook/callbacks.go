@@ -128,9 +128,10 @@ type Loop struct {
 // BeforeLoopFunc runs once per turn that reaches its model loop, on the
 // turn's goroutine and context: after BeforeTurn let the turn run, the
 // session was opened (and reset when the run asked), the message was stored
-// (unless AlreadyStored) with any compaction that started, the session's
-// context was first assembled for the turn (with any compaction that ran)
-// and the pending marker written (or its failure logged); before
+// (unless AlreadyStored) with any compaction that started and MessageStored
+// emitted, the session's context was first assembled for the turn (with any
+// compaction that ran) and the pending marker written (or its failure
+// logged); before
 // LoopStarted and the first iteration (its tool definitions, assembly,
 // BeforeModel and model call). Nothing of the loop has happened yet.
 //

@@ -395,7 +395,7 @@ func (c *Catalog) Default() *Set { return c.Set("") }
 type Diff struct {
 	Added    []string   // models new in the adopted catalogue
 	Removed  []string   // models no longer in it
-	Changed  []string   // models whose definition or provider changed
+	Changed  []string   // models whose definition (other than its ID) or provider changed
 	Reverted []Reverted // selections whose model is no longer assigned
 }
 
@@ -425,7 +425,9 @@ type Reverted struct {
 //   - Health is not carried over: every model starts available.
 //   - A model whose definition, provider and client options are unchanged
 //     keeps the client it has already built (a model whose client options
-//     changed is listed as Changed). Any other client the catalogue built is
+//     changed is listed as Changed). The definition's ID is not compared:
+//     a model whose ID alone changed keeps its client, is not listed as
+//     Changed, and reads back with its new ID. Any other client the catalogue built is
 //     closed once its last call in flight ends; a client the host registered
 //     is never closed.
 //   - next's options replace c's.
@@ -465,7 +467,7 @@ func (c *Catalog) Adopt(next *Catalog) Diff {
 		switch {
 		case !existed:
 			diff.Added = append(diff.Added, name)
-		case !reflect.DeepEqual(oe.def, ne.def) || oe.prov != ne.prov:
+		case !sameDefinition(oe.def, ne.def) || oe.prov != ne.prov:
 			diff.Changed = append(diff.Changed, name)
 		case oe.registered || ne.registered:
 			// The host's own client: the same one registered again keeps
@@ -506,6 +508,14 @@ func (c *Catalog) Adopt(next *Catalog) Diff {
 	}
 	c.state.persist(ng.cfg, saves)
 	return diff
+}
+
+// sameDefinition reports whether a and b define the same model. The host's
+// ID is not compared: the SDK gives it no meaning, so a change to it alone
+// keeps the model's client and is not listed in Diff.Changed.
+func sameDefinition(a, b modelspec.Model) bool {
+	a.ID, b.ID = "", ""
+	return reflect.DeepEqual(a, b)
 }
 
 // cloneModel returns a deep copy of m.

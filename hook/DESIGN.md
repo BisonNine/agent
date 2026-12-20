@@ -119,8 +119,10 @@ The module root is `go.bison9.com/agent`, the root package `agent` (plan
 - 2.4 The session: its `ctxengine` manager and memory session, reset with
   `ResetSession`; the turn's chain begun and the window set to its model.
 - 2.5 The message stored unless `AlreadyStored` (a compaction this starts:
-  `OnCompaction`, `Compaction`), observed into memory; the context first
-  assembled for the turn; the pending marker set. `BeforeLoop` (an error
+  `OnCompaction`, `Compaction`), then `MessageStored` (none when
+  `AlreadyStored`; a refused store ends the turn without it), observed
+  into memory; the context first assembled for the turn; the pending
+  marker set. `BeforeLoop` (an error
   ends the turn as a loop failure: to 2.8 and 2.9), then `LoopStarted`.
 - 2.6 The model loop, up to `Limits.MaxIterations`:
   - 2.6.1 tool definitions (toolkit snapshot, `discovery`);

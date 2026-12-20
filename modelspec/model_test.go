@@ -8,6 +8,7 @@ package modelspec
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -129,6 +130,40 @@ func TestModel_JSON(t *testing.T) {
 	}
 	if got.RequestTimeout != 300 {
 		t.Errorf("RequestTimeout = %d, want 300", got.RequestTimeout)
+	}
+}
+
+// ID is the host's: written first when set, omitted when empty, read back
+// as written, and not checked by Validate.
+func TestModel_ID(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		id   string
+		want string
+	}{
+		{"set", "a1b2c3", `{"id":"a1b2c3","model_name":"sonnet","model":"claude-sonnet","provider":"example","enabled":true}`},
+		{"empty", "", `{"model_name":"sonnet","model":"claude-sonnet","provider":"example","enabled":true}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := Model{ID: tc.id, ModelName: "sonnet", Model: "claude-sonnet", Provider: "example", Enabled: true}
+			data, err := json.Marshal(original)
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+			if string(data) != tc.want {
+				t.Fatalf("Marshal = %s\nwant      %s", data, tc.want)
+			}
+			var got Model
+			if err := json.Unmarshal(data, &got); err != nil {
+				t.Fatalf("Unmarshal: %v", err)
+			}
+			if !reflect.DeepEqual(got, original) {
+				t.Fatalf("round trip = %+v, want %+v", got, original)
+			}
+			if err := got.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+		})
 	}
 }
 

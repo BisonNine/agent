@@ -18,7 +18,11 @@ Watching is done with events; a callback exists only to change a step.
 - **Events.** `Run.Events()` is one turn's stream (a Go iterator,
   `for ev, err := range run.Events()`); `OnEvent` sees every run of the
   agent, including those the host holds no handle for. The events are
-  `TurnStarted`; `LoopStarted` (the model loop about to start, once the
+  `TurnStarted`; `MessageStored` (the message in the session, emitted
+  as soon as the engine stored it and before anything that can still fail
+  the turn's start; none for a run given `AlreadyStored`: where a host
+  acknowledges what the message delivered, in a synchronous `OnEvent`);
+  `LoopStarted` (the model loop about to start, once the
   message is stored: where a host starts what lives for the loop); per
   provider call `ModelCallStarted` and `ModelCall` (the provider's own
   response, before any callback: logging, usage, dumps);
