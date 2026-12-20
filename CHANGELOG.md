@@ -4,20 +4,10 @@ All notable changes to the Bison9 Agent SDK are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.9]
 
 ### Added
 
-- A tool can ask to run alone in the batch of calls a model makes in one
-  response. `toolspec.ToolDefinition.Exclusive` declares it; tools made by
-  `toolkit.FromSpec` report it through the new `toolkit.Exclusive` interface
-  (`IsExclusive() bool`), which a host's own tools may implement, and
-  `toolkit.IsExclusive` reads it. Use it for a tool that changes what other
-  calls read (a file write) or that must see what earlier calls did (a
-  command run after an edit).
-- `toolkit.CheckArguments` compares a call's arguments with a tool's JSON
-  Schema and returns what is wrong, and `toolkit.ErrInvalidArguments` marks
-  a call refused for it.
 - A new event, `hook.MessageStored` (`agent.MessageStored`), reports the
   turn's message stored in the session. It is emitted once per turn,
   immediately after the session accepted the message: after `TurnStarted`
@@ -42,6 +32,20 @@ project uses [Semantic Versioning](https://semver.org/).
   `Diff.Changed`. A model document with `id` keys is now accepted by
   `modelspec.Parse`. A host has nothing to do unless it wants to use it.
 
+## [0.2.8]
+
+### Added
+
+- A tool can ask to run alone in the batch of calls a model makes in one
+  response. `toolspec.ToolDefinition.Exclusive` declares it; tools made by
+  `toolkit.FromSpec` report it through the new `toolkit.Exclusive` interface
+  (`IsExclusive() bool`), which a host's own tools may implement, and
+  `toolkit.IsExclusive` reads it. Use it for a tool that changes what other
+  calls read (a file write) or that must see what earlier calls did (a
+  command run after an edit).
+- `toolkit.CheckArguments` compares a call's arguments with a tool's JSON
+  Schema and returns what is wrong, and `toolkit.ErrInvalidArguments` marks
+  a call refused for it.
 ### Changed
 
 - The agent loop no longer starts every call of a batch at once. Calls

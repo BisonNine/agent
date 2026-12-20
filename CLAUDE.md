@@ -17,8 +17,10 @@ holding `toolspec`, `toolkit`, `discovery`, `spawnllm`, `ctxengine`,
 - `main` is the released line. Work goes on a branch and is merged to
   `main` by pull request.
 - The maintainer chooses version numbers and creates tags. Do not create
-  tags. Record a change in `CHANGELOG.md` under `## [Unreleased]`; the
-  maintainer names the version when tagging.
+  tags. Record a change in `CHANGELOG.md` under the version in development:
+  the topmost `## [x.y.z]` section, one patch above the latest tag. If the
+  topmost section is already tagged, start the next one. No `[Unreleased]`
+  section.
 - A library: there is no `make install` target.
 
 ## Layering
