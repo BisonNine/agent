@@ -22,6 +22,13 @@ const (
 // Model is one configured model: an alias, the id the endpoint expects, the
 // provider it is reached through, and its per-model settings.
 type Model struct {
+	// ID is a short identifier a host may assign to tell model entries
+	// apart. The SDK stores and round-trips it and gives it no meaning: the
+	// catalogue stays keyed by ModelName, Validate does not check it, and a
+	// change to it alone does not rebuild a model's client (models.Catalog
+	// Adopt). Empty is omitted from JSON.
+	ID string `json:"id,omitempty"`
+
 	// Required fields
 	ModelName string `json:"model_name"` // User-facing alias for the model
 	Model     string `json:"model"`      // Raw model id the endpoint expects

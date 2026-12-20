@@ -22,6 +22,10 @@ if err := m.Validate(); err != nil { ... }
 if err := p.ValidateProtocol(); err != nil { ... }
 ```
 
+- `Model.ID` (`id`, omitted when empty) is a short identifier a host may
+  assign to tell model entries apart. The SDK stores and round-trips it and
+  gives it no meaning: models are keyed by `model_name`, and `Validate` does
+  not check it.
 - `Model.Validate` requires `model_name`, `model` and `provider`, accepts
   `reasoning_effort` of `none`, `low`, `medium`, `high` or empty, and refuses
   an `extra_body` key that the request builder sets itself

@@ -201,7 +201,10 @@ handed over: `c.Adopt(next) Diff`.
   `Diff.Reverted`.
 - Health is not carried: every model starts available.
 - A model whose definition, provider and client options are unchanged keeps
-  the client it has already built. Client options are the logger (the same
+  the client it has already built. The definition's `ID` (the host's own
+  identifier) is not compared: a model whose `ID` alone changed keeps its
+  client and is not in `Diff.Changed`, and reads back with the new `ID`.
+  Client options are the logger (the same
   one, or one over the same handler), `WithLogContent`, the
   `WithDeclinedMessage` function (by identity), and what `WithBaseEnv` and
   `WithFileModesFor` return now; a model whose client options changed is

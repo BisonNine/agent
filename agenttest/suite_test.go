@@ -343,6 +343,10 @@ func TestSuiteFailsBrokenAgents(t *testing.T) {
 			"TurnStarted not first", testOutcomeOK, rewriting(dropping[hook.TurnStarted]()),
 			"first event of a started run is",
 		},
+		{"MessageStored after LoopStarted", testOutcomeOK, rewriting(func(in []yielded) []yielded {
+			out := slices.Clone(in)
+			return slices.Insert(out, len(out)-1, yielded{ev: hook.MessageStored{}})
+		}), "MessageStored again, after LoopStarted or first"},
 		{
 			"a ModelCall not started", testOutcomeOK, rewriting(dropping[hook.ModelCallStarted]()),
 			"a ModelCall without its ModelCallStarted",
@@ -368,6 +372,15 @@ func TestSuiteFailsBrokenAgents(t *testing.T) {
 		{"OutcomeOK: two loops", testOutcomeOK, rewriting(func(in []yielded) []yielded {
 			return slices.Insert(slices.Clone(in), 1, yielded{ev: hook.LoopStarted{}})
 		}), "events = "},
+		{"MessageStored: none", testMessageStored, rewriting(dropping[hook.MessageStored]()), "MessageStored 0 times"},
+		{"MessageStored: wrong message", testMessageStored, rewriting(each(func(e *hook.MessageStored) {
+			e.Message.Text = "Hi"
+		})), "MessageStored = "},
+		{"MessageStored: order", testMessageStored, fixing(func(f *Fixture) {
+			p := f.Plugins[0]
+			p.BeforeLoop = nil
+			f.Plugins = []hook.Plugin{p}
+		}), "order = "},
 		{"OutcomeEmpty", testOutcomeEmpty, rewriting(outcome(hook.OutcomeEmpty, hook.OutcomeOK)), "result = "},
 		{"OutcomeError", testOutcomeError, rewriting(outcome(hook.OutcomeError, hook.OutcomeOK)), "result = "},
 		{

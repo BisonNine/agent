@@ -353,10 +353,11 @@ func (noSessionContextError) Error() string { return "turn engine: the turn has 
 func (noSessionContextError) Unwrap() error { return errEngineIncomplete }
 
 // run runs one turn, its whole span: TurnStarted; BeforeTurn; the session
-// reset and the message stored (unless the run says it already is); the
-// pending-turn marker; BeforeLoop and LoopStarted; the model loop;
-// AfterTurn; the reply stored and the session saved; the marker cleared
-// (kept for a turn shutdown stopped); exactly one TurnFinished, last. Its
+// reset and the message stored (unless the run says it already is), with
+// MessageStored; the first request assembled; the pending-turn marker;
+// BeforeLoop and LoopStarted; the model loop; AfterTurn; the reply stored
+// and the session saved; the marker cleared (kept for a turn shutdown
+// stopped); exactly one TurnFinished, last. Its
 // error is the TurnResult's Err; the TurnResult is the handle's. A panic in
 // the loop itself (not in a callback) still ends the turn with OutcomeError
 // in its TurnFinished, then goes on to the caller. A spec without host services is refused before the
@@ -455,8 +456,8 @@ func (e *engineTurn) finish(ctx context.Context, tr hook.TurnResult) {
 }
 
 // begin readies the session for the model loop: reset when the run asks,
-// the message stored unless it already is, the first request assembled, the
-// pending-turn marker set.
+// the message stored unless it already is (and MessageStored emitted once it
+// is), the first request assembled, the pending-turn marker set.
 func (e *engineTurn) begin(ctx context.Context, turn *hook.Turn) error {
 	if e.spec.cm == nil {
 		return ErrNoSessionContext
@@ -478,6 +479,9 @@ func (e *engineTurn) begin(ctx context.Context, turn *hook.Turn) error {
 		if err != nil {
 			return &hook.SessionStoreError{What: "user message", Err: err}
 		}
+		stored := turn.Message
+		stored.Media = slices.Clone(stored.Media)
+		e.hooks.emit(ctx, hook.MessageStored{EventHeader: e.header(), Message: stored})
 		e.spec.mem.Observe(ctx, seq, msg.Role, msg.Content)
 	}
 	asm, err := e.spec.cm.Assemble(ctx, e.spec.env.firstRequest(ctx))

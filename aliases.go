@@ -66,6 +66,7 @@ type (
 	Event             = hook.Event
 	EventHeader       = hook.EventHeader
 	TurnStarted       = hook.TurnStarted
+	MessageStored     = hook.MessageStored
 	LoopStarted       = hook.LoopStarted
 	ModelCallStarted  = hook.ModelCallStarted
 	ModelCall         = hook.ModelCall

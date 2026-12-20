@@ -190,6 +190,7 @@ func run(t *testing.T, factory Factory, unqueued bool) {
 		{"TurnIDAndModel", testTurnIDAndModel},
 		{"Close", testClose},
 		{"WithoutTurnID", testWithoutTurnID},
+		{"MessageStored", testMessageStored},
 		{"Unqueued", testUnqueued},
 	}
 	for _, tt := range tests {

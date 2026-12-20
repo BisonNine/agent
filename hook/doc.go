@@ -83,6 +83,12 @@
 //     message (and a compaction that storing it starts), the model loop,
 //     AfterTurn, storing the reply and saving the session. Only the
 //     compaction deferred until after the reply falls outside it.
+//   - A turn whose message the engine stores has exactly one MessageStored,
+//     immediately after the session accepted it: after TurnStarted and
+//     BeforeTurn, before the context is assembled for the turn and before
+//     BeforeLoop and LoopStarted. A run given AlreadyStored, a turn
+//     BeforeTurn answered or refused, and one whose message the session
+//     refused have none.
 //   - A turn that reaches its model loop has exactly one LoopStarted, after
 //     its message is stored, the pending marker written and every BeforeLoop
 //     callback returned without error, before its first ModelCallStarted

@@ -26,11 +26,16 @@ implementation must use all of them; `Options` gives them as the root
 package's options. The suite closes the agent when the test ends.
 
 It checks, on every run, the event rules of package `hook` (exactly one
-`TurnFinished`, last; `TurnStarted` first; a `ModelCall` for every
+`TurnFinished`, last; `TurnStarted` first; at most one `MessageStored`,
+never first and never after `LoopStarted`; a `ModelCall` for every
 `ModelCallStarted`; a `ToolCallFinished` for every `ToolCallStarted`; the
 batch order), and then:
 
 - outcomes: ok, empty, error (with the failed `ModelCall`);
+- `MessageStored`: one for a stored message, emitted as the session holds
+  it and before the turn is marked pending, in the order `TurnStarted`,
+  `BeforeTurn`, `MessageStored`, `BeforeLoop`, `LoopStarted`; none for a
+  run given `AlreadyStored`;
 - fallback to the second model, with its `Fallback` event and `OnFallback`;
 - tool calls in a batch, a failing tool, a panicking tool (only its call
   fails, with a `*hook.ToolPanicError`), a call refused by `BeforeTool`

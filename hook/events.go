@@ -39,13 +39,37 @@ type TurnStarted struct {
 	Options RunOptions
 }
 
+// MessageStored is the turn's message stored in the session by the engine.
+// It is emitted once, immediately after the session accepted the message
+// (and after any compaction that storing it started): after TurnStarted and
+// BeforeTurn, before the session's context is assembled for the turn, the
+// pending marker written and BeforeLoop run, so before LoopStarted. It
+// marks the moment the message is in the session: a turn that fails after
+// it (in assembly, in BeforeLoop, at the model) still leaves the message
+// stored. A host that must act on that before the turn goes on (to
+// acknowledge the delivery of what the message carries) does so in an
+// OnEvent consumer, which runs synchronously; a panic there is logged and
+// skipped, as for any event consumer, and cannot fail the turn.
+//
+// A turn has none when the engine stored no message: BeforeTurn answered or
+// refused the turn, the session refused the message (the turn ends with a
+// SessionStoreError), or the run was given AlreadyStored (the host put the
+// message in the session itself).
+//
+// Message is the message as stored: as BeforeTurn left it.
+type MessageStored struct {
+	EventHeader
+
+	Message Message
+}
+
 // LoopStarted is a turn's model loop about to start. It is emitted once,
 // for a turn that reached its model loop: after BeforeTurn let it run, after
 // the session was opened (and reset when the run asked), after the message
-// was stored (unless AlreadyStored) with any compaction that started, after
-// the session's context was first assembled for the turn (with any
-// compaction that ran) and the pending marker was written (or its failure
-// logged), and after every BeforeLoop callback returned without error;
+// was stored (unless AlreadyStored) with any compaction that started and
+// its MessageStored, after the session's context was first assembled for
+// the turn (with any compaction that ran) and the pending marker was
+// written (or its failure logged), and after every BeforeLoop callback returned without error;
 // before the first iteration's tool definitions, assembly and BeforeModel,
 // so before every ModelCallStarted. A turn BeforeTurn answered or refused,
 // one a BeforeLoop callback ended, or one that ended before its loop (the

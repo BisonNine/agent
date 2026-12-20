@@ -18,6 +18,29 @@ project uses [Semantic Versioning](https://semver.org/).
 - `toolkit.CheckArguments` compares a call's arguments with a tool's JSON
   Schema and returns what is wrong, and `toolkit.ErrInvalidArguments` marks
   a call refused for it.
+- A new event, `hook.MessageStored` (`agent.MessageStored`), reports the
+  turn's message stored in the session. It is emitted once per turn,
+  immediately after the session accepted the message: after `TurnStarted`
+  and `BeforeTurn`, before the context is assembled for the turn, before
+  `BeforeLoop` and `LoopStarted`. Its `Message` is the message as stored
+  (as `BeforeTurn` left it). A turn that fails after it (in assembly, in
+  `BeforeLoop`, at the model) still has the message in its session, so a
+  host that acknowledges the delivery of what a message carries (a
+  background result) can do it here, in an `OnEvent` consumer, which runs
+  synchronously before the turn goes on; a panic there is logged and
+  skipped, as for any consumer. There is none for a run given
+  `AlreadyStored` (the host stored the message itself), for a turn
+  `BeforeTurn` answered or refused, or when the session refused the
+  message. A host has nothing to do unless it wants to use it; a consumer
+  that switches on event types sees one more type.
+- `modelspec.Model.ID` (JSON `id`, omitted when empty) is a short
+  identifier a host may assign to tell model entries apart. The SDK stores
+  and round-trips it and gives it no meaning: the catalogue stays keyed by
+  `model_name`, `Validate` does not check it, and `models.Catalog.Adopt`
+  does not compare it, so a model whose ID alone changed (one given an ID
+  for the first time included) keeps its client and is not listed in
+  `Diff.Changed`. A model document with `id` keys is now accepted by
+  `modelspec.Parse`. A host has nothing to do unless it wants to use it.
 
 ### Changed
 
