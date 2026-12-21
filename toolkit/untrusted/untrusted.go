@@ -139,15 +139,57 @@ func noticeSource(line string) (string, bool) {
 // wrapID matches the id newID makes.
 var wrapID = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-// Neutralise replaces model control tokens in s with Placeholder.
+// Neutralise replaces model control tokens in s with Placeholder. No token
+// remains in the result: a replacement can complete a <|...|> token around
+// it ("<|a<|im_start|>|>"), and that one is replaced too, however deep the
+// nesting, in time linear in len(s).
 func Neutralise(s string) string {
-	return controlTokens.ReplaceAllLiteralString(s, Placeholder)
+	s = controlTokens.ReplaceAllLiteralString(s, Placeholder)
+	if !strings.Contains(s, "<|") {
+		return s
+	}
+	return collapseSpecialTokens(s)
+}
+
+// collapseSpecialTokens replaces every <|...|> token that is left once the
+// tokens inside it became Placeholder, in one pass. It gives what applying
+// controlTokens until nothing changes would: Placeholder holds none of '<',
+// '|' or '>', so only a <|...|> token can be completed by a replacement, and
+// a replacement never joins the text on either side of it into any token.
+//
+// The stack holds where each "<|" not yet closed starts in out. A '<', '|'
+// or '>' that is not part of "<|" or "|>" can never sit inside a token, so it
+// clears the stack: no opening before it can be closed after it.
+func collapseSpecialTokens(s string) string {
+	out := make([]byte, 0, len(s))
+	var open []int
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '<' && i+1 < len(s) && s[i+1] == '|':
+			open = append(open, len(out))
+			out = append(out, "<|"...)
+			i += 2
+		case c == '|' && i+1 < len(s) && s[i+1] == '>' && len(open) > 0:
+			start := open[len(open)-1]
+			open = open[:len(open)-1]
+			out = append(out[:start], Placeholder...)
+			i += 2
+		case c == '<' || c == '|' || c == '>':
+			open = open[:0]
+			out = append(out, c)
+			i++
+		default:
+			out = append(out, c)
+			i++
+		}
+	}
+	return string(out)
 }
 
 // cleanSource makes source safe for the notice line. Characters are replaced
 // by spaces, never removed, so dropping one cannot join the halves of a
-// marker. Neutralise runs until nothing changes, because a replacement can
-// complete a token around it ("<|a<|x|>|>"); cutting to MaxSourceRunes
+// marker; Neutralise leaves no token, and cutting to MaxSourceRunes
 // afterwards cannot create one. The result is stable: cleaning it again
 // gives it back, which Unwrap relies on.
 func cleanSource(source string) string {
@@ -158,14 +200,7 @@ func cleanSource(source string) string {
 		}
 		return r
 	}, source)
-	cleaned := strings.Join(strings.Fields(spaced), " ")
-	for {
-		next := Neutralise(cleaned)
-		if next == cleaned {
-			break
-		}
-		cleaned = next
-	}
+	cleaned := Neutralise(strings.Join(strings.Fields(spaced), " "))
 	if runes := []rune(cleaned); len(runes) > MaxSourceRunes {
 		cleaned = strings.TrimSpace(string(runes[:MaxSourceRunes]))
 	}

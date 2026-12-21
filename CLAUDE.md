@@ -30,7 +30,11 @@ these rules. Now the `imports_test.go` guard in each package does. Keep them:
 
 - `toolspec` imports only the standard library.
 - `toolkit` imports only `toolspec` and the standard library (its
-  subpackage `toolkit/untrusted` only the standard library). It never
+  subpackage `toolkit/untrusted` only the standard library). `untrusted` is
+  the one way the SDK marks outside content for a model, and all wrapping
+  in the SDK uses it; being a standard-library-only leaf, any package may
+  import it (`ctxengine`, `cogmem`, `toolbox/shell` and `toolbox/kb/tools`
+  list it in their guards). It never
   imports `spawnllm`: tool definitions for a provider are built by the
   caller from what the registry lists.
 - `discovery` imports only `toolkit`, `toolspec` and the standard library.
@@ -88,12 +92,12 @@ these rules. Now the `imports_test.go` guard in each package does. Keep them:
   host name, path, token format or tool prefix: the host passes them in.
 - `toolbox/shell/proc` imports only `fsmode`, the standard library,
   `golang.org/x/sys` (Windows job objects) and its own `proctest`. It takes its modes as `Options.Modes` (`fsmode.Modes`).
-- `toolbox/shell` imports only `toolspec`, `fsmode`, its own `proc`, and the
-  standard library. Nothing else in the SDK imports `toolbox`.
+- `toolbox/shell` imports only `toolspec`, `fsmode`, its own `proc`,
+  `toolkit/untrusted` and the standard library. Nothing else in the SDK imports `toolbox`.
 - `toolbox/kb` (knowledge bases as OKF bundles) imports only `fsmode`, the
   standard library, `yaml.v3`, `santhosh-tekuri/jsonschema/v6` and SQLite;
   never `toolspec`. Its provider `toolbox/kb/tools` imports only `kb`,
-  `toolspec` and the standard library, so the tools use nothing a host's
+  `toolspec`, `toolkit/untrusted` and the standard library, so the tools use nothing a host's
   own code cannot. The library knows no folder or naming scheme: bundles
   come from the host's `kb.Resolver`.
 - `internal/` directories stay inside their package (`spawnllm/internal`,

@@ -19,8 +19,8 @@ import (
 // own packages, toolspec, fsmode, clock (routing is timed: the recency
 // window and the carry-over of earlier messages and tool uses), hook (for the
 // one model-caller interface, hook.Caller, which consolidation takes),
-// toolkit/untrusted (standard library only; it cuts text without leaving a
-// wrapped block open), the standard library and the
+// toolkit/untrusted (a standard-library-only leaf: the one way the SDK marks
+// outside content for a model), the standard library and the
 // third-party modules listed here; never spawnllm, models, ctxengine or the
 // loop. Test files are held to the same rule.
 func TestImportsRespectLayering(t *testing.T) {

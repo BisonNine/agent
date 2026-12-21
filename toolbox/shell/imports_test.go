@@ -15,8 +15,9 @@ import (
 	"testing"
 )
 
-// shell imports only toolspec, fsmode, its own proc package and the
-// standard library; never a host, spawnllm, ctxengine or cogmem. Test files
+// shell imports only toolspec, fsmode, its own proc package,
+// toolkit/untrusted (a standard-library-only leaf: the one way the SDK marks
+// outside content for a model) and the standard library; never a host, spawnllm, ctxengine or cogmem. Test files
 // are held to the same rule, and so is proc, except that it may use
 // golang.org/x/sys.
 func TestImportsRespectLayering(t *testing.T) {
@@ -24,6 +25,7 @@ func TestImportsRespectLayering(t *testing.T) {
 		"go.bison9.com/agent/fsmode",
 		"go.bison9.com/agent/toolbox/shell",
 		"go.bison9.com/agent/toolspec",
+		"go.bison9.com/agent/toolkit/untrusted",
 	}
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

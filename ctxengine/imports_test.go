@@ -18,8 +18,8 @@ import (
 // ctxengine sits above spawnllm and toolspec. It may import only its own
 // packages, spawnllm, toolspec, fsmode, hook (for the one model-caller
 // interface, hook.Caller, which its summaries take), toolkit/untrusted
-// (standard library only; it cuts text without leaving a wrapped block
-// open), the standard library and SQLite; never cogmem, models or the loop. Test files are held to the
+// (a standard-library-only leaf: the one way the SDK marks outside content
+// for a model), the standard library and SQLite; never cogmem, models or the loop. Test files are held to the
 // same rule.
 func TestImportsRespectLayering(t *testing.T) {
 	allowed := []string{

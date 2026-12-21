@@ -14,12 +14,15 @@ import (
 	"testing"
 )
 
-// tools imports only kb, toolspec and the standard library, so it can use
-// nothing a host's own code cannot. Test files are held to the same rule.
+// tools imports only kb, toolspec, toolkit/untrusted (a standard-library-only
+// leaf: the one way the SDK marks outside content for a model) and the
+// standard library, so it can use nothing a host's own code cannot. Test
+// files are held to the same rule.
 func TestImportsRespectLayering(t *testing.T) {
 	allowed := map[string]bool{
-		"go.bison9.com/agent/toolbox/kb": true,
-		"go.bison9.com/agent/toolspec":   true,
+		"go.bison9.com/agent/toolbox/kb":        true,
+		"go.bison9.com/agent/toolspec":          true,
+		"go.bison9.com/agent/toolkit/untrusted": true,
 	}
 	entries, err := os.ReadDir(".")
 	if err != nil {
