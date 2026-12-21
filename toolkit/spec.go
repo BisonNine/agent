@@ -20,6 +20,8 @@ import (
 // result becomes an error result (err's text, or "tool returned no
 // result"); a non-nil err marks the result as failed, keeps err as Err when
 // the result carries none, and supplies the model text when it is empty.
+// The error's text is used as it is: a tool that puts remote text in an
+// error wraps that part itself (see package untrusted).
 func ResultFromSpec(r *toolspec.Result, err error) *Result {
 	if r == nil {
 		if err != nil {

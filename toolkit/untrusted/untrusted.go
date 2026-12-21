@@ -16,6 +16,14 @@
 // Wrap is applied to text bound for the model (a toolkit.Result's ForLLM);
 // what the user sees is never altered. Truncate shortens text that may hold
 // blocks without leaving one open.
+//
+// Errors are not wrapped for a tool: most error text is the tool's own. A
+// tool that puts remote text in an error (an upstream server's message, a
+// response body) wraps that part itself, and keeps its own words outside
+// the block: "upstream refused the request:\n" + Wrap("the tool x", body).
+// The SDK passes such text to the model as it is (toolkit.ResultFromSpec and
+// the loop use the error's text when ForLLM is empty) and caps it with
+// Truncate, so the block is never unwrapped, wrapped again or cut open.
 package untrusted
 
 import (

@@ -6,11 +6,15 @@
 package loop
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"go.bison9.com/agent/spawnllm"
+	"go.bison9.com/agent/toolkit"
 	"go.bison9.com/agent/toolkit/untrusted"
 )
 
@@ -123,5 +127,27 @@ func TestCapToolResult_ClosesWrappedBlock(t *testing.T) {
 				t.Fatalf("last block is not closed with its own marker:\n%s", head[len(head)-300:])
 			}
 		})
+	}
+}
+
+// A failed tool whose error text holds a wrapped block (the tool wrapped
+// the remote part itself) reaches the model with the block intact, and
+// closed with its own marker when the error is cut to the cap.
+func TestToolResultMessage_WrappedErrorText(t *testing.T) {
+	e := &engineTurn{spec: engineSpec{log: slog.New(slog.DiscardHandler)}}
+	short := "MCP tool returned error:\n" + untrusted.Wrap("the tool trello_search", "denied")
+	long := "MCP tool returned error:\n" + untrusted.Wrap("the tool trello_search", strings.Repeat("d", ToolResultCap(0)))
+	for name, err := range map[string]error{"short": errors.New(short), "long": errors.New(long)} {
+		msg := e.toolResultMessage(toolCallResult{
+			tc:     spawnllm.ToolCall{ID: "call-1", Name: "trello_search"},
+			result: &toolkit.Result{IsError: true, Err: err},
+		})
+		head, _, _ := strings.Cut(msg.Content, "\n[output truncated")
+		if name == "short" && msg.Content != short {
+			t.Errorf("short: content = %q, want the error text as it is", msg.Content)
+		}
+		if inner, ok := untrusted.Unwrap(strings.TrimPrefix(head, "MCP tool returned error:\n")); !ok || inner == "" {
+			t.Errorf("%s: wrapped part is not one closed block: %q", name, head[max(0, len(head)-200):])
+		}
 	}
 }
