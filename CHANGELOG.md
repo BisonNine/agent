@@ -4,6 +4,36 @@ All notable changes to the Bison9 Agent SDK are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.11]
+
+### Security
+
+- `toolkit/untrusted.Unwrap` and `UnwrapSource` accepted text that only had
+  the outer shape of a block: content holding an end marker, then free text,
+  then a new opening marker, passed as one block. They now accept only text
+  `Wrap` could have made: content with no marker (opening or end, any id)
+  and no control token. A caller that used `Unwrap` to decide text was
+  already wrapped could let text outside any block reach a model as it was.
+  Never use `Unwrap` that way: to avoid wrapping twice, unwrap and wrap
+  again.
+
+### Added
+
+- `toolkit/untrusted.Strip(s)` returns text that may hold several blocks
+  mixed with other text with each block replaced by its content (notice and
+  marker lines removed), for comparing output independent of the random ids
+  or flattening it before wrapping it once. A forged or malformed block is
+  left in the text and neutralised. The result holds no marker and no
+  control token, and is still untrusted data.
+
+### Fixed
+
+- A source longer than `untrusted.MaxSourceRunes` cut just after a marker
+  word ("<<<UNTRUSTED_CONTENTS" cut after "CONTENT") left that marker in the
+  notice, and `Unwrap` refused the block `Wrap` had made.
+- `untrusted.Truncate` cutting content just after such a marker word now
+  cuts before it, so the block it keeps is still one `Unwrap` accepts.
+
 ## [0.2.10]
 
 ### Added

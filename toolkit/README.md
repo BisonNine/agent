@@ -48,7 +48,10 @@ library.
   ```
 
   `Notice`, `Unwrap`, `UnwrapSource` and `Neutralise`; `Truncate` cuts
-  text holding blocks without leaving one open.
+  text holding blocks without leaving one open; `Strip` replaces each block
+  in a text with its content, for comparing output or wrapping it once.
+  Never use `Unwrap` to decide that text is already safe: text from outside
+  can look like a block. To avoid wrapping twice, unwrap and wrap again.
 
 ## The registry
 

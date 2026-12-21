@@ -15,6 +15,12 @@ import (
 // with the line break that follows it; group 1 is the id.
 var openingMarker = regexp.MustCompile(`(?m)^<<<UNTRUSTED_CONTENT id=([0-9a-f]{16})>>>\n`)
 
+// trailingMarker matches a marker word that a cut has made at the end of the
+// content. Content Wrap made can hold "<<<UNTRUSTED_CONTENTS": no marker,
+// since a letter follows. Cut after "CONTENT", it would end with one, and the
+// kept block would no longer be one Unwrap accepts.
+var trailingMarker = regexp.MustCompile(`(?i)<<<(END_)?UNTRUSTED_CONTENT$`)
+
 // Truncate returns s cut to at most maxBytes bytes, keeping the head, for a
 // caller that shortens text bound for a model and appends its own note.
 // s may be plain text, wrapped blocks, or both (text of the caller's around
@@ -52,6 +58,9 @@ func Truncate(s string, maxBytes int) string {
 		keep := runeCut(s, min(cut, bodyEnd, maxBytes-len(closer)))
 		if keep < bodyStart {
 			return s[:start]
+		}
+		if loc := trailingMarker.FindStringIndex(s[bodyStart:keep]); loc != nil {
+			keep = bodyStart + loc[0]
 		}
 		return s[:keep] + closer
 	}
