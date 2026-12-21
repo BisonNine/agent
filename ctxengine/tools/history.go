@@ -138,7 +138,7 @@ func (h Host) messages(call *toolspec.ToolCall) (*toolspec.Result, error) {
 		}
 		entries[i] = e
 	}
-	return archived(entries)
+	return archived(entries), nil
 }
 
 // sessionSource names archived messages in the blocks the model sees.
@@ -157,12 +157,12 @@ func quoted(s string) string {
 // archived is the result of a tool that read the archive: its entries as
 // JSON (encoding/json escapes '<' and '>', so no token can form across
 // fields), wrapped once as untrusted data from an earlier conversation.
-func archived(entries any) (*toolspec.Result, error) {
+func archived(entries any) *toolspec.Result {
 	out, err := json.Marshal(entries)
 	if err != nil {
-		return errResult("encode error: " + err.Error()), nil
+		return errResult("encode error: " + err.Error())
 	}
-	return textResult(untrusted.Wrap(sessionSource, string(out))), nil
+	return textResult(untrusted.Wrap(sessionSource, string(out)))
 }
 
 // parseSeqArgs returns the seq range from args.

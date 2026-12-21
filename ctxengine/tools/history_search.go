@@ -99,5 +99,5 @@ func (h Host) search(call *toolspec.ToolCall) (*toolspec.Result, error) {
 			CreatedAt: res.CreatedAt,
 		}
 	}
-	return archived(entries)
+	return archived(entries), nil
 }
