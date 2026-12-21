@@ -8,6 +8,8 @@
 
 package consolidate
 
+import "go.bison9.com/agent/toolkit/untrusted"
+
 // BatchOptions bounds one consolidation input.
 type BatchOptions struct {
 	MaxMessages     int // hard count cap (default 200)
@@ -42,12 +44,14 @@ func (o BatchOptions) withDefaults() BatchOptions {
 // chars per token is a conservative English-text rule of thumb.
 func EstimateTokens(s string) int { return (len(s) + approxCharsPerToken - 1) / approxCharsPerToken }
 
-// TruncateText caps s at maxChars, appending a marker if it cut anything.
+// TruncateText caps s at maxChars bytes, appending a marker if it cut
+// anything. The cut never splits a rune or leaves a wrapped block open
+// (untrusted.Truncate).
 func TruncateText(s string, maxChars int) (string, bool) {
 	if maxChars <= 0 || len(s) <= maxChars {
 		return s, false
 	}
-	return s[:maxChars] + " …[truncated]", true
+	return untrusted.Truncate(s, maxChars) + " …[truncated]", true
 }
 
 // SelectBatch takes messages in ascending seq order and returns the prefix that

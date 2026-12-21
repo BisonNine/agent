@@ -59,7 +59,7 @@ func TestExecStartFailureAndAbsoluteDir(t *testing.T) {
 	abs := t.TempDir()
 	res := h.exec("alice", proctest.Pwd(), map[string]any{"working_dir": abs})
 	want(t, res, false)
-	sameDir(t, res.ForLLM, abs)
+	sameDir(t, res.ForUser, abs)
 }
 
 // Without a workspace or an owner function a command runs in the process's
@@ -84,7 +84,7 @@ func TestDefaultsWithoutConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, res, false)
-	sameDir(t, res.ForLLM, wd)
+	sameDir(t, res.ForUser, wd)
 	id := jobID(t, h.exec("bob", proctest.Sleep(100), map[string]any{"background": true, "notify": false}))
 	if got, _ := h.tools.Manager().Get(id); got.Owner != "bob" {
 		t.Fatalf("owner = %q, want the agent id", got.Owner)
@@ -202,11 +202,11 @@ func TestFormatting(t *testing.T) {
 		t.Errorf("stateText(unknown) = %q", got)
 	}
 	r := proc.WaitResult{Info: proc.Info{ID: "j00000001", Signal: "killed", OutputFile: "/logs/j00000001.log"}, Output: []byte("partial")}
-	if got := finishedText(r, false); !strings.Contains(got, "Ended by signal: killed") {
+	if got := finishedText(r, false, true); !strings.Contains(got, "Ended by signal: killed") {
 		t.Errorf("finishedText(signal) = %q", got)
 	}
 	r.Reason, r.Omitted = proc.ReasonCancelled, 5
-	if got := timedOutText(r, time.Minute); !strings.HasPrefix(got, "Command interrupted and stopped.") || !strings.Contains(got, "Full output: /logs/j00000001.log") {
+	if got := timedOutText(r, time.Minute, true); !strings.HasPrefix(got, "Command interrupted and stopped.") || !strings.Contains(got, "Full output: /logs/j00000001.log") {
 		t.Errorf("timedOutText(cancelled) = %q", got)
 	}
 	r.Info.State = proc.StateRunning

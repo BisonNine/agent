@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"go.bison9.com/agent/toolbox/shell/proc"
+	"go.bison9.com/agent/toolkit/untrusted"
 )
 
 const (
@@ -22,12 +23,43 @@ const (
 	commandDisplay = 100 // runes of a command shown in a list
 )
 
-// output renders job output for the model: valid UTF-8, or a placeholder.
+// shellSource names command output in the blocks the model sees.
+const shellSource = "a shell command"
+
+// output renders command output as it is, for the person: valid UTF-8, or
+// a placeholder.
 func output(data []byte) string {
 	if len(data) == 0 {
 		return "(no output)"
 	}
 	return strings.ToValidUTF8(string(data), "�")
+}
+
+// render renders command output: for the person (forModel false) as it is;
+// for the model each stretch the command printed is wrapped as untrusted
+// data, with the lines Wait wrote (gaps) between the blocks.
+func render(data []byte, gaps []proc.Gap, forModel bool) string {
+	if !forModel || len(data) == 0 {
+		return output(data)
+	}
+	var b strings.Builder
+	prev := 0
+	for _, g := range gaps {
+		if prev < g.Start {
+			b.WriteString(wrapOutput(data[prev:g.Start]))
+		}
+		b.Write(data[g.Start:g.End])
+		prev = g.End
+	}
+	if prev < len(data) {
+		b.WriteString(wrapOutput(data[prev:]))
+	}
+	return b.String()
+}
+
+// wrapOutput is command output marked as untrusted data for the model.
+func wrapOutput(data []byte) string {
+	return untrusted.Wrap(shellSource, strings.ToValidUTF8(string(data), "�"))
 }
 
 // human renders a duration in whole seconds: "45s", "3m2s", "1h0m0s".
@@ -82,9 +114,9 @@ func stateText(i proc.Info) string {
 }
 
 // finishedText is a foreground command that ended in time.
-func finishedText(r proc.WaitResult, keptFile bool) string {
+func finishedText(r proc.WaitResult, keptFile, forModel bool) string {
 	var b strings.Builder
-	b.WriteString(output(r.Output))
+	b.WriteString(render(r.Output, r.Gaps, forModel))
 	if keptFile {
 		fmt.Fprintf(&b, "\nFull output: %s", r.Info.OutputFile)
 	}
@@ -98,7 +130,7 @@ func finishedText(r proc.WaitResult, keptFile bool) string {
 }
 
 // keptText is a foreground command still running at its timeout, kept as a job.
-func keptText(r proc.WaitResult, waited time.Duration, notify bool) string {
+func keptText(r proc.WaitResult, waited time.Duration, notify, forModel bool) string {
 	var b strings.Builder
 	if r.Reason == proc.ReasonCancelled {
 		fmt.Fprintf(&b, "Interrupted; the command is still running as job %s.\n", r.Info.ID)
@@ -111,13 +143,13 @@ func keptText(r proc.WaitResult, waited time.Duration, notify bool) string {
 		b.WriteString(" You will be told when it ends.")
 	}
 	b.WriteString("\nOutput so far:\n")
-	b.WriteString(output(r.Output))
+	b.WriteString(render(r.Output, r.Gaps, forModel))
 	return b.String()
 }
 
 // timedOutText is a foreground command stopped at its timeout, for a caller
 // that cannot collect jobs.
-func timedOutText(r proc.WaitResult, waited time.Duration) string {
+func timedOutText(r proc.WaitResult, waited time.Duration, forModel bool) string {
 	var b strings.Builder
 	if r.Reason == proc.ReasonCancelled {
 		b.WriteString("Command interrupted and stopped.")
@@ -125,7 +157,7 @@ func timedOutText(r proc.WaitResult, waited time.Duration) string {
 		fmt.Fprintf(&b, "Command timed out after %s and was stopped.", human(waited))
 	}
 	b.WriteString("\nOutput:\n")
-	b.WriteString(output(r.Output))
+	b.WriteString(render(r.Output, r.Gaps, forModel))
 	if r.Omitted > 0 {
 		fmt.Fprintf(&b, "\nFull output: %s", r.Info.OutputFile)
 	}
@@ -178,7 +210,7 @@ func waitText(r proc.WaitResult, waited time.Duration) string {
 	case proc.ReasonEnded:
 		fmt.Fprintf(&b, "Job %s %s after %s.", id, stateText(r.Info), human(r.Info.Ended.Sub(r.Info.Started)))
 	case proc.ReasonMatch:
-		fmt.Fprintf(&b, "Job %s printed a line matching until: %s", id, r.Matched)
+		fmt.Fprintf(&b, "Job %s printed a line matching until:\n%s", id, untrusted.Wrap(shellSource, r.Matched))
 		if r.Info.Running() {
 			b.WriteString("\nIt is still running.")
 		}
@@ -192,7 +224,7 @@ func waitText(r proc.WaitResult, waited time.Duration) string {
 		b.WriteString("No new output.")
 	} else {
 		b.WriteString("New output:\n")
-		b.WriteString(output(r.Output))
+		b.WriteString(render(r.Output, r.Gaps, true))
 	}
 	return b.String()
 }
@@ -211,7 +243,7 @@ func noticeText(i proc.Info, last string) string {
 	fmt.Fprintf(&b, "\nCommand: %s\nOutput file: %s", shortCommand(i.Command), i.OutputFile)
 	if last != "" {
 		b.WriteString("\nLast output:\n")
-		b.WriteString(last)
+		b.WriteString(untrusted.Wrap(shellSource, last))
 	}
 	return b.String()
 }

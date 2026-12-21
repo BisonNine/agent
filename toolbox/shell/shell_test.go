@@ -22,6 +22,7 @@ import (
 
 	"go.bison9.com/agent/toolbox/shell/proc"
 	"go.bison9.com/agent/toolbox/shell/proc/proctest"
+	"go.bison9.com/agent/toolkit/untrusted"
 	"go.bison9.com/agent/toolspec"
 )
 
@@ -279,7 +280,8 @@ func TestForegroundLongOutputHeadAndTail(t *testing.T) {
 	if !strings.HasPrefix(string(data), "1\n2\n") || !strings.HasSuffix(string(data), "\n20000\n") {
 		t.Errorf("file does not hold the whole output")
 	}
-	if len(res.ForLLM) > resultLimit+200 {
+	// The head and the tail are two blocks, each with its notice and markers.
+	if overhead := 2 * len(untrusted.Wrap(shellSource, "")); len(res.ForLLM) > resultLimit+200+overhead {
 		t.Errorf("result is %d bytes", len(res.ForLLM))
 	}
 }
@@ -347,15 +349,15 @@ func TestBackgroundJobAndNotice(t *testing.T) {
 	res := h.exec("alice", proctest.Join(proctest.Echo("one"), proctest.ReadLine(), proctest.Echo("two"), proctest.Exit(4)), map[string]any{"background": true})
 	want(t, res, false, "Started job", "Output file: ", "You will be told when it ends.")
 	id := jobID(t, res)
-	want(t, h.ctrl("alice", "wait", map[string]any{"id": id, "until": "one"}), false, "printed a line matching until: one", "It is still running.", "New output:\none")
+	want(t, h.ctrl("alice", "wait", map[string]any{"id": id, "until": "one"}), false, "printed a line matching until:\n", "It is still running.", "New output:\n", "\none\n")
 	want(t, h.ctrl("alice", "input", map[string]any{"id": id, "text": "go"}), false, "Sent 3 bytes to job "+id)
-	want(t, h.ctrl("alice", "wait", map[string]any{"id": id}), false, "Job "+id+" exited with code 4", "New output:\ntwo")
+	want(t, h.ctrl("alice", "wait", map[string]any{"id": id}), false, "Job "+id+" exited with code 4", "New output:\n", "\ntwo\n")
 	n := h.notice()
 	if n.JobID != id || n.Owner != "alice" || n.ExitCode != 4 || n.State != proc.StateExited ||
 		n.LastLines != "one\ntwo" || !strings.HasSuffix(n.OutputFile, id+".log") {
 		t.Errorf("notice = %+v", n)
 	}
-	for _, p := range []string{"Shell job " + id + " ended: exited with code 4", "Command: " + proctest.Echo("one"), "Last output:\none\ntwo"} {
+	for _, p := range []string{"Shell job " + id + " ended: exited with code 4", "Command: " + proctest.Echo("one"), "Last output:\n", "\none\ntwo\n"} {
 		if !strings.Contains(n.Text, p) {
 			t.Errorf("notice text lacks %q:\n%s", p, n.Text)
 		}
@@ -411,29 +413,29 @@ func TestWorkingDirectoryRemembered(t *testing.T) {
 	if err := os.Mkdir(sub, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForLLM, h.ws)
+	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForUser, h.ws)
 	want(t, h.exec("alice", proctest.Join(proctest.Cd("sub"), proctest.SetEnv("GREETING", "hi")), nil), false)
-	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForLLM, sub)
+	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForUser, sub)
 	want(t, h.exec("alice", proctest.EchoEnv("GREETING"), nil), false, "GREETING=\n")
 
 	// Another conversation, and another agent, start at the workspace.
 	other := h.runCtx(context.Background(), "exec", "alice", "s2", map[string]any{"command": proctest.Pwd()})
-	sameDir(t, other.ForLLM, h.ws)
-	sameDir(t, h.exec("bob", proctest.Pwd(), nil).ForLLM, h.ws)
+	sameDir(t, other.ForUser, h.ws)
+	sameDir(t, h.exec("bob", proctest.Pwd(), nil).ForUser, h.ws)
 
 	// working_dir overrides it, relative to the workspace.
-	sameDir(t, h.exec("bob", proctest.Pwd(), map[string]any{"working_dir": "sub"}).ForLLM, sub)
+	sameDir(t, h.exec("bob", proctest.Pwd(), map[string]any{"working_dir": "sub"}).ForUser, sub)
 
 	// A background job does not move it.
 	id := jobID(t, h.exec("alice", proctest.Join(proctest.Cd("/"), proctest.Exit(0)), map[string]any{"background": true}))
 	want(t, h.ctrl("alice", "wait", map[string]any{"id": id}), false, "exited with code 0")
-	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForLLM, sub)
+	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForUser, sub)
 
 	// A remembered directory that has gone falls back to the workspace.
 	if err := os.Remove(sub); err != nil {
 		t.Fatal(err)
 	}
-	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForLLM, h.ws)
+	sameDir(t, h.exec("alice", proctest.Pwd(), nil).ForUser, h.ws)
 }
 
 // Rule 7: every start goes through the guard and gets the child environment;

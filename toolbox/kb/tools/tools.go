@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"go.bison9.com/agent/toolbox/kb"
+	"go.bison9.com/agent/toolkit/untrusted"
 	"go.bison9.com/agent/toolspec"
 )
 
@@ -230,7 +231,7 @@ func (t *Tools) getHandler(call *toolspec.ToolCall) (*toolspec.Result, error) {
 		res.Includes = append(res.Includes, c)
 	}
 	res.Omitted = append(res.Omitted, rec.Omitted...)
-	return success(res)
+	return read(res)
 }
 
 func (t *Tools) searchHandler(call *toolspec.ToolCall) (*toolspec.Result, error) {
@@ -249,7 +250,7 @@ func (t *Tools) searchHandler(call *toolspec.ToolCall) (*toolspec.Result, error)
 	for _, h := range hits {
 		res.Hits = append(res.Hits, hit{ID: h.ID, Title: h.Title, Section: h.Section, Passage: h.Passage})
 	}
-	return success(res)
+	return read(res)
 }
 
 func (t *Tools) putHandler(call *toolspec.ToolCall) (*toolspec.Result, error) {
@@ -387,6 +388,19 @@ func errorJSON(name string, err error, fields []field) (*toolspec.Result, error)
 		return nil, encErr
 	}
 	return &toolspec.Result{ForLLM: string(data), IsError: true, Err: err}, nil
+}
+
+// kbSource names knowledge-base content in the blocks the model sees.
+const kbSource = "the knowledge base"
+
+// read is the result of a tool that read a knowledge base: its JSON, marked
+// as untrusted data for the model as one block.
+func read(v any) (*toolspec.Result, error) {
+	data, err := encode(v)
+	if err != nil {
+		return nil, err
+	}
+	return &toolspec.Result{ForLLM: untrusted.Wrap(kbSource, string(data))}, nil
 }
 
 func success(v any) (*toolspec.Result, error) {

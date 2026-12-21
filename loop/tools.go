@@ -393,7 +393,8 @@ func (e *engineTurn) addToolResults(ctx context.Context, results []toolCallResul
 }
 
 // toolResultMessage is the tool message for one result, its content capped
-// to fit the context window.
+// to fit the context window. With no ForLLM the error's text is used as it
+// is; a tool that puts remote text in an error wraps that part itself.
 func (e *engineTurn) toolResultMessage(r toolCallResult) spawnllm.Message {
 	contentForLLM := r.result.ForLLM
 	if contentForLLM == "" && r.result.Err != nil {

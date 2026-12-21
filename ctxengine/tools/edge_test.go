@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"go.bison9.com/agent/ctxengine"
 	"go.bison9.com/agent/ctxengine/memory"
 )
 
@@ -99,7 +100,7 @@ func TestSessionHistory_WindowFloor(t *testing.T) {
 	var got []struct {
 		Seq int64 `json:"seq"`
 	}
-	noErr(t, json.Unmarshal([]byte(r.ForLLM), &got))
+	noErr(t, json.Unmarshal([]byte(payload(t, r.ForLLM, sessionSource)), &got))
 	if len(got) != 2 || got[0].Seq != 1001 || got[1].Seq != 6000 {
 		t.Errorf("seqs = %+v, want 1001 and 6000", got)
 	}
@@ -150,7 +151,7 @@ func TestSearchTool_QueryRequiredAndLimitFloor(t *testing.T) {
 		t.Fatalf("unexpected error: %s", r.ForLLM)
 	}
 	var got []map[string]any
-	noErr(t, json.Unmarshal([]byte(r.ForLLM), &got))
+	noErr(t, json.Unmarshal([]byte(payload(t, r.ForLLM, sessionSource)), &got))
 	if len(got) != 1 {
 		t.Errorf("limit 0 returned %d results, want 1", len(got))
 	}
@@ -230,8 +231,9 @@ func TestSessionSummaryGet_ShowsProfile(t *testing.T) {
 		CoveredSeqStart: 1, CoveredSeqEnd: 9, Summary: "Alice and Bob planned the release.",
 	}})
 	r := run(t, archiveHost(dir), "summary_get", "alice", map[string]any{"id": 1})
-	want := "Context summary checkpoint id 1 (covers #1-#9, generated 2026-02-03 04:05 UTC, model m1, profile abc12345)\n\nAlice and Bob planned the release."
-	if r.IsError || r.ForLLM != want {
-		t.Errorf("result = %q (isErr=%v), want %q", r.ForLLM, r.IsError, want)
+	header := "Context summary checkpoint id 1 (covers #1-#9, generated 2026-02-03 04:05 UTC, model m1, profile abc12345)\n\n"
+	block, found := strings.CutPrefix(r.ForLLM, header)
+	if r.IsError || !found || payload(t, block, ctxengine.SummarySource) != "Alice and Bob planned the release." {
+		t.Errorf("result = %q (isErr=%v), want the header and the summary as a block", r.ForLLM, r.IsError)
 	}
 }

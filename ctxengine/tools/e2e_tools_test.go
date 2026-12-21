@@ -131,7 +131,7 @@ func TestE2E_ToolsReadTheEngineArchive(t *testing.T) {
 		Role    string `json:"role"`
 		Content string `json:"content"`
 	}
-	if err := json.Unmarshal([]byte(res.ForLLM), &entries); err != nil {
+	if err := json.Unmarshal([]byte(payload(t, res.ForLLM, sessionSource)), &entries); err != nil {
 		t.Fatalf("messages result is not JSON: %v: %s", err, res.ForLLM)
 	}
 	if len(entries) != 1 || entries[0].Seq != toolSeq || entries[0].Role != "tool" || entries[0].Content != e2eToolsPhrase {
@@ -152,7 +152,7 @@ func TestE2E_ToolsReadTheEngineArchive(t *testing.T) {
 			Seq    int64  `json:"result_seq"`
 		} `json:"tool_calls"`
 	}
-	if err := json.Unmarshal([]byte(res.ForLLM), &ranged); err != nil {
+	if err := json.Unmarshal([]byte(payload(t, res.ForLLM, sessionSource)), &ranged); err != nil {
 		t.Fatalf("messages range result is not JSON: %v", err)
 	}
 	if len(ranged) != 3 || ranged[0].Seq != firstSeq || ranged[2].Seq != toolSeq {
@@ -172,7 +172,7 @@ func TestE2E_ToolsReadTheEngineArchive(t *testing.T) {
 		Role    string `json:"role"`
 		Content string `json:"content"`
 	}
-	if err := json.Unmarshal([]byte(res.ForLLM), &hits); err != nil {
+	if err := json.Unmarshal([]byte(payload(t, res.ForLLM, sessionSource)), &hits); err != nil {
 		t.Fatalf("search result is not JSON: %v: %s", err, res.ForLLM)
 	}
 	if len(hits) != 1 || hits[0].Seq != toolSeq || hits[0].Content != e2eToolsPhrase {
@@ -211,7 +211,8 @@ func TestE2E_ToolsReadTheEngineArchive(t *testing.T) {
 		}
 	}
 	// The checkpoint body is the live summary the manager renders.
-	if !strings.HasSuffix(res.ForLLM, rendered) {
+	_, block, _ := strings.Cut(res.ForLLM, "\n\n")
+	if payload(t, block, ctxengine.SummarySource) != rendered {
 		t.Errorf("summary_get body differs from RenderedSummary():\n%s\nwant suffix:\n%s", res.ForLLM, rendered)
 	}
 

@@ -11,10 +11,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.bison9.com/agent/ctxengine/memory"
 	"go.bison9.com/agent/ctxengine/session"
 	"go.bison9.com/agent/spawnllm"
+	"go.bison9.com/agent/toolkit/untrusted"
 )
 
 // TestMergeSeqRanges drops invalid ranges, fills an omitted end, and merges
@@ -239,5 +241,30 @@ func TestCompact_OnlySystemMessage(t *testing.T) {
 	}
 	if h := store.GetHistory("alice"); len(h) != 1 || h[0].Role != "system" {
 		t.Errorf("history changed: %+v", h)
+	}
+}
+
+// TestApplyLargeMsgChecks_ClosesWrappedBlock: an oversized wrapped tool
+// result keeps its end marker when it is cut.
+func TestApplyLargeMsgChecks_ClosesWrappedBlock(t *testing.T) {
+	mgr := asManager(t, New("alice", newMockStore(), WithContextWindow(1000)))
+	original := untrusted.Wrap("the tool trello_search", strings.Repeat("✓", 10_000))
+	conv := []spawnllm.Message{
+		{Role: "tool", Content: original},
+		{Role: "user", Content: "next"},
+	}
+	mgr.applyLargeMsgChecks(conv)
+	head, found := strings.CutSuffix(conv[0].Content, " [**TRUNCATED DUE TO SIZE**]")
+	if !found {
+		t.Fatalf("not truncated: %d bytes", len(conv[0].Content))
+	}
+	// The kept text is no longer than the first threshold*5/2 runes of the
+	// original: the closing marker takes the place of content.
+	threshold := 1000 * (defaultSafetyPercent - defaultLargeMsgOffset) / 100
+	if limit := len(string([]rune(original)[:threshold*5/2])); len(head) > limit || !utf8.ValidString(head) {
+		t.Errorf("kept %d bytes, want at most %d of valid UTF-8", len(head), limit)
+	}
+	if inner, ok := untrusted.Unwrap(head); !ok || inner == "" {
+		t.Fatalf("truncated block is not closed with its own marker: %q", head)
 	}
 }

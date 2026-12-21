@@ -18,8 +18,9 @@ import (
 // cogmem stands beside ctxengine, above toolspec only. It may import only its
 // own packages, toolspec, fsmode, clock (routing is timed: the recency
 // window and the carry-over of earlier messages and tool uses), hook (for the
-// one model-caller interface, hook.Caller, which consolidation takes), the
-// standard library and the
+// one model-caller interface, hook.Caller, which consolidation takes),
+// toolkit/untrusted (a standard-library-only leaf: the one way the SDK marks
+// outside content for a model), the standard library and the
 // third-party modules listed here; never spawnllm, models, ctxengine or the
 // loop. Test files are held to the same rule.
 func TestImportsRespectLayering(t *testing.T) {
@@ -29,6 +30,7 @@ func TestImportsRespectLayering(t *testing.T) {
 		"go.bison9.com/agent/fsmode",
 		"go.bison9.com/agent/clock",
 		"go.bison9.com/agent/hook",
+		"go.bison9.com/agent/toolkit/untrusted",
 		"github.com/google/uuid",
 		"gopkg.in/yaml.v3",
 		"modernc.org/sqlite",

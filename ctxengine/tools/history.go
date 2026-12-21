@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.bison9.com/agent/ctxengine/internal/iox"
+	"go.bison9.com/agent/toolkit/untrusted"
 	"go.bison9.com/agent/toolspec"
 )
 
@@ -89,7 +90,7 @@ func (h Host) messages(call *toolspec.ToolCall) (*toolspec.Result, error) {
 		if m.Role == "tool" && m.ToolCallID != "" {
 			toolResults[m.ToolCallID] = toolResultEntry{
 				seq:     m.Seq,
-				content: m.Content,
+				content: quoted(m.Content),
 				status:  "success",
 			}
 		}
@@ -116,7 +117,7 @@ func (h Host) messages(call *toolspec.ToolCall) (*toolspec.Result, error) {
 			Seq:       m.Seq,
 			Role:      m.Role,
 			Source:    m.Source,
-			Content:   m.Content,
+			Content:   quoted(m.Content),
 			CreatedAt: m.CreatedAt,
 		}
 		for _, tc := range m.ToolCalls {
@@ -126,7 +127,7 @@ func (h Host) messages(call *toolspec.ToolCall) (*toolspec.Result, error) {
 				Status: "pending",
 			}
 			if tc.Function != nil {
-				tce.Input = tc.Function.Arguments
+				tce.Input = quoted(tc.Function.Arguments)
 			}
 			if res, ok := toolResults[tc.ID]; ok {
 				tce.Output = res.content
@@ -137,11 +138,31 @@ func (h Host) messages(call *toolspec.ToolCall) (*toolspec.Result, error) {
 		}
 		entries[i] = e
 	}
+	return archived(entries), nil
+}
+
+// sessionSource names archived messages in the blocks the model sees.
+const sessionSource = "an earlier conversation"
+
+// quoted is archived text ready to be put in a session tool's JSON: a
+// message stored as one wrapped block (a tool result) is reduced to its
+// content, so it is not wrapped twice, and any other text is neutralised.
+func quoted(s string) string {
+	if content, ok := untrusted.Unwrap(s); ok {
+		return content
+	}
+	return untrusted.Neutralise(s)
+}
+
+// archived is the result of a tool that read the archive: its entries as
+// JSON (encoding/json escapes '<' and '>', so no token can form across
+// fields), wrapped once as untrusted data from an earlier conversation.
+func archived(entries any) *toolspec.Result {
 	out, err := json.Marshal(entries)
 	if err != nil {
-		return errResult("encode error: " + err.Error()), nil
+		return errResult("encode error: " + err.Error())
 	}
-	return textResult(string(out)), nil
+	return textResult(untrusted.Wrap(sessionSource, string(out)))
 }
 
 // parseSeqArgs returns the seq range from args.

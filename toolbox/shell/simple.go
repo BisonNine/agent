@@ -10,9 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"strings"
 	"time"
 
+	"go.bison9.com/agent/toolbox/shell/proc"
 	"go.bison9.com/agent/toolspec"
 )
 
@@ -35,21 +35,22 @@ func (t *Tools) runSimple(ctx context.Context, command, dir string, env []string
 	cmd.Stderr = buf
 	err := cmd.Run()
 
+	data, gaps := buf.bytes(), buf.gaps()
 	if errors.Is(cctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-		return userResult(fmt.Sprintf("Command timed out after %s and was stopped.\nOutput:\n%s", human(timeout), output(buf.bytes())), true)
+		return userResult(func(forModel bool) string {
+			return fmt.Sprintf("Command timed out after %s and was stopped.\nOutput:\n%s", human(timeout), render(data, gaps, forModel))
+		}, true)
 	}
-	var b strings.Builder
-	b.WriteString(output(buf.bytes()))
 	var exitErr *exec.ExitError
+	tail := ""
 	switch {
 	case err == nil:
-		return userResult(b.String(), false)
 	case errors.As(err, &exitErr):
-		fmt.Fprintf(&b, "\nExit code: %d", exitErr.ExitCode())
+		tail = fmt.Sprintf("\nExit code: %d", exitErr.ExitCode())
 	default:
-		fmt.Fprintf(&b, "\nfailed to run command: %v", err)
+		tail = fmt.Sprintf("\nfailed to run command: %v", err)
 	}
-	return userResult(b.String(), true)
+	return userResult(func(forModel bool) string { return render(data, gaps, forModel) + tail }, err != nil)
 }
 
 // headTail keeps the first and the last bytes written to it, bounded to
@@ -81,13 +82,28 @@ func (h *headTail) Write(p []byte) (int, error) {
 }
 
 func (h *headTail) bytes() []byte {
-	tail := h.tail
-	if len(tail) > tailKeep {
-		tail = tail[len(tail)-tailKeep:]
-	}
+	tail := h.keptTail()
 	out := append([]byte{}, h.head...)
-	if omitted := h.total - int64(len(h.head)+len(tail)); omitted > 0 {
-		out = append(out, fmt.Sprintf("\n[... %d bytes omitted ...]\n", omitted)...)
+	if omitted := h.omitted(); omitted > 0 {
+		out = append(out, proc.OmittedLine(omitted)...)
 	}
 	return append(out, tail...)
 }
+
+// gaps is where bytes holds the omitted line, if anywhere.
+func (h *headTail) gaps() []proc.Gap {
+	omitted := h.omitted()
+	if omitted <= 0 {
+		return nil
+	}
+	return []proc.Gap{{Start: len(h.head), End: len(h.head) + len(proc.OmittedLine(omitted))}}
+}
+
+func (h *headTail) keptTail() []byte {
+	if len(h.tail) > tailKeep {
+		return h.tail[len(h.tail)-tailKeep:]
+	}
+	return h.tail
+}
+
+func (h *headTail) omitted() int64 { return h.total - int64(len(h.head)+len(h.keptTail())) }

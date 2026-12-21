@@ -19,6 +19,13 @@ to files, and tracks them. `proc/proctest` has a fake clock for tests.
   tail, and the result names the log file that holds all of it. A command
   still running at its timeout is **not killed**: it is kept as a job, and
   the result gives its id and log file.
+- **Output for the model.** What a command printed reaches the model as
+  untrusted data, in `untrusted.Wrap` blocks naming "a shell command" (the
+  head and the tail of long output are two blocks, with the omitted line
+  between them); the tool's own lines (exit code, job id, log file) stay
+  outside the blocks. The same goes for `shell_ctrl` wait output and the
+  end-of-job notice's `Text`. `ForUser` and `Notice.LastLines` hold the
+  output as it is.
 - **Background.** `background: true` returns at once with the job id and log
   file. With `notify` (the default) the agent is told once when the job
   ends.

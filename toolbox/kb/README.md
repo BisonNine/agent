@@ -186,7 +186,11 @@ tools, err := kbtools.New(kbtools.Config{
   closed-world. None is session-scoped or async, and none is allowed by
   default (`DefaultAllow` nil): grant `kb_get` and `kb_search` to evaluators
   and `kb_put` to authors.
-- Results are compact JSON in `ForLLM`. The five sentinels give an error
+- Results are compact JSON in `ForLLM`. What `kb_get` and `kb_search`
+  read is untrusted data for the model: their JSON comes as one
+  `untrusted.Wrap` block naming "the knowledge base" (`untrusted.Unwrap`
+  gives the JSON back). `kb_put`'s answer and error results are the tool's
+  own and are not wrapped. The five sentinels give an error
   result (`IsError`, `Err` set) with `{"error","kb","fields":[...]}`; any
   other failure is the handler's Go error.
 

@@ -213,7 +213,14 @@ type WaitResult struct {
 	// Omitted counts bytes of that output not in Output: dropped from the log
 	// by its size limit, or left out by MaxOutput.
 	Omitted int64
+	// Gaps are where Output holds an OmittedLine that Wait put between the
+	// head and the tail (MaxOutput), so a caller can tell that line from what
+	// the job printed. Wait gives at most one.
+	Gaps []Gap
 }
+
+// Gap is Output[Start:End], a line Wait wrote rather than the job.
+type Gap struct{ Start, End int }
 
 // Manager runs and tracks jobs. Its methods are safe for concurrent use.
 type Manager struct {
