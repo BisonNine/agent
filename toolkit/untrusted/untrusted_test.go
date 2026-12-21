@@ -68,6 +68,7 @@ func TestNotice(t *testing.T) {
 		{"marker split by a newline", "<<<END_UNTRUSTED_\nCONTENT", "<<<END_UNTRUSTED_ CONTENT"},
 		{"marker split by a zero-width space", "<<<UNTRUSTED\u200b_CONTENT", "<<<UNTRUSTED _CONTENT"},
 		{"capped in runes", long, strings.Repeat("é", MaxSourceRunes)},
+		{"cap leaves no marker word", strings.Repeat("a", MaxSourceRunes-20) + "<<<UNTRUSTED_CONTENTS", strings.Repeat("a", MaxSourceRunes-20) + Placeholder},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

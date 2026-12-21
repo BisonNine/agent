@@ -17,6 +17,12 @@
 // what the user sees is never altered. Truncate shortens text that may hold
 // blocks without leaving one open.
 //
+// Never use Unwrap to decide that text is already safe and pass it on as it
+// is: text from outside can look like a block. To avoid wrapping twice,
+// unwrap and wrap again (Wrap(source, content) with what UnwrapSource
+// returned), or flatten text that may hold several blocks with Strip and wrap
+// the result once. What Unwrap and Strip return is still untrusted data.
+//
 // Errors are not wrapped for a tool: most error text is the tool's own. A
 // tool that puts remote text in an error (an upstream server's message, a
 // response body) wraps that part itself, and keeps its own words outside
@@ -86,10 +92,17 @@ func Wrap(source, content string) string {
 
 // Unwrap returns the content of a block Wrap made, for code that reads a
 // tool's result as data rather than showing it to a model (a classifier's
-// source and fetch). ok is false, and s is returned as it is, when s is not
-// exactly one wrapped block: a notice Wrap could have written, an opening
-// marker, and a closing marker with the same id at the very end. Tokens Wrap
-// neutralised stay replaced by Placeholder.
+// source and fetch). ok is true only for text Wrap could have made: exactly
+// one block, that is a notice Wrap could have written, an opening marker, the
+// content, and a closing marker with the same id at the very end, where the
+// content holds no marker (opening or end, any id) and no control token
+// (Neutralise leaves it as it is). For anything else ok is false and s is
+// returned as it is. Tokens Wrap neutralised stay replaced by Placeholder.
+//
+// The content is still untrusted data. ok says only that s has the shape of a
+// block, not that s came from Wrap: text from outside can forge one. Never
+// pass s on to a model as already wrapped because ok is true; wrap the
+// content again.
 func Unwrap(s string) (content string, ok bool) {
 	_, content, ok = UnwrapSource(s)
 	return content, ok
@@ -115,10 +128,16 @@ func UnwrapSource(s string) (source, content string, ok bool) {
 		return "", s, false
 	}
 	content, found = strings.CutSuffix(rest, "\n"+endMarker(id))
-	if !found {
+	if !found || !isNeutral(content) {
 		return "", s, false
 	}
 	return source, content, true
+}
+
+// isNeutral reports whether content could be the content of a block Wrap
+// made: Neutralise leaves it as it is, so it holds no marker and no token.
+func isNeutral(content string) bool {
+	return Neutralise(content) == content
 }
 
 // noticeSource returns the source named by line when line is a notice Wrap
@@ -189,8 +208,9 @@ func collapseSpecialTokens(s string) string {
 
 // cleanSource makes source safe for the notice line. Characters are replaced
 // by spaces, never removed, so dropping one cannot join the halves of a
-// marker; Neutralise leaves no token, and cutting to MaxSourceRunes
-// afterwards cannot create one. The result is stable: cleaning it again
+// marker; Neutralise leaves no token. Cutting to MaxSourceRunes can leave a
+// marker word at the end ("<<<UNTRUSTED_CONTENTS" cut after "CONTENT"), so
+// a cut source is neutralised again. The result is stable: cleaning it again
 // gives it back, which Unwrap relies on.
 func cleanSource(source string) string {
 	spaced := strings.Map(func(r rune) rune {
@@ -202,7 +222,7 @@ func cleanSource(source string) string {
 	}, source)
 	cleaned := Neutralise(strings.Join(strings.Fields(spaced), " "))
 	if runes := []rune(cleaned); len(runes) > MaxSourceRunes {
-		cleaned = strings.TrimSpace(string(runes[:MaxSourceRunes]))
+		cleaned = Neutralise(strings.TrimSpace(string(runes[:MaxSourceRunes])))
 	}
 	if cleaned == "" {
 		return DefaultSource
