@@ -9,6 +9,7 @@ package shell
 
 import (
 	"path/filepath"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -99,5 +100,21 @@ func TestRouteBeforeNotice(t *testing.T) {
 		if e.Route == nil {
 			t.Errorf("audit event without its route: %+v", e)
 		}
+	}
+}
+
+// Without jobs the output is wrapped the same way, head and tail apart.
+func TestWithoutJobSupportWrapped(t *testing.T) {
+	h := newHarness(t, nil)
+	h.tools.jobs = false
+	res := h.exec("alice", "echo bad; exit 3", nil)
+	contents, outside := shellBlocks(t, res.ForLLM)
+	if len(contents) != 1 || contents[0] != "bad\n" || outside != "<BLOCK>\nExit code: 3" || res.ForUser != "bad\n\nExit code: 3" {
+		t.Fatalf("ForLLM = %q, ForUser = %q", res.ForLLM, res.ForUser)
+	}
+	res = h.exec("alice", "seq 1 20000", nil)
+	contents, outside = shellBlocks(t, res.ForLLM)
+	if len(contents) != 2 || !regexp.MustCompile(`^<BLOCK>\n\[\.\.\. \d+ bytes omitted \.\.\.\]\n<BLOCK>$`).MatchString(outside) {
+		t.Fatalf("long output: %d blocks, outside %q", len(contents), outside)
 	}
 }

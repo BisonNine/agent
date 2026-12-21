@@ -173,6 +173,16 @@ func (l *logFile) since(from int64) ([]piece, int64) {
 	}
 }
 
+// headBytes is how much of the head read keeps of output longer than
+// maxBytes.
+func headBytes(maxBytes int) int64 { return int64(maxBytes) * 3 / 10 }
+
+// OmittedLine is the line put between the head and the tail of output that
+// was cut in the middle, with the line breaks around it.
+func OmittedLine(omitted int64) string {
+	return fmt.Sprintf("\n[... %d bytes omitted ...]\n", omitted)
+}
+
 // read returns the bytes of pieces. When max is positive and they are
 // longer, it returns the first 30% and the last 70% of max with an
 // "omitted" line between, and the number of bytes left out.
@@ -194,14 +204,14 @@ func (l *logFile) read(pieces []piece, maxBytes int) ([]byte, int64, error) {
 		out, rerr := readRange(f, pieces, 0, total)
 		return out, 0, rerr
 	}
-	head := int64(maxBytes) * 3 / 10
+	head := headBytes(maxBytes)
 	tail := int64(maxBytes) - head
 	omitted := total - head - tail
 	out, err := readRange(f, pieces, 0, head)
 	if err != nil {
 		return nil, 0, err
 	}
-	out = append(out, fmt.Sprintf("\n[... %d bytes omitted ...]\n", omitted)...)
+	out = append(out, OmittedLine(omitted)...)
 	end, err := readRange(f, pieces, total-tail, tail)
 	if err != nil {
 		return nil, 0, err

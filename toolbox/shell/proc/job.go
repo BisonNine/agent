@@ -395,12 +395,18 @@ func (j *job) collect(reason Reason, matched string, maxOutput int) (WaitResult,
 		return WaitResult{}, err
 	}
 	j.cursor = j.out.produced
+	var gaps []Gap
+	if omitted > 0 {
+		start := int(headBytes(maxOutput))
+		gaps = []Gap{{Start: start, End: start + len(OmittedLine(omitted))}}
+	}
 	return WaitResult{
 		Info:    j.infoLocked(),
 		Reason:  reason,
 		Matched: matched,
 		Output:  data,
 		Omitted: dropped + omitted,
+		Gaps:    gaps,
 	}, nil
 }
 

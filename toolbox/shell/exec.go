@@ -112,7 +112,7 @@ func (t *Tools) foreground(call *toolspec.ToolCall, owner string, info proc.Info
 		if err != nil {
 			t.log.Warn("shell job notify not set", "job", info.ID, "error", err)
 		}
-		return userResult(keptText(r, wait, notify), false)
+		return userResult(func(forModel bool) string { return keptText(r, wait, notify, forModel) }, false)
 	}
 
 	if err := t.m.Stop(info.ID, stopGrace(ctx, t.grace)); err != nil {
@@ -126,7 +126,7 @@ func (t *Tools) foreground(call *toolspec.ToolCall, owner string, info proc.Info
 	if r.Omitted == 0 {
 		t.remove(info.ID)
 	}
-	return userResult(timedOutText(r, wait), true)
+	return userResult(func(forModel bool) string { return timedOutText(r, wait, forModel) }, true)
 }
 
 // finished is the result of a foreground command that has ended.
@@ -137,7 +137,7 @@ func (t *Tools) finished(call *toolspec.ToolCall, r proc.WaitResult) *toolspec.R
 		// Everything was shown: the log has nothing more to offer.
 		t.remove(r.Info.ID)
 	}
-	return userResult(finishedText(r, keep), r.Info.Signal != "" || r.Info.ExitCode != 0)
+	return userResult(func(forModel bool) string { return finishedText(r, keep, forModel) }, r.Info.Signal != "" || r.Info.ExitCode != 0)
 }
 
 // rest adds the output a job produced after r to it, once the job has
@@ -147,6 +147,11 @@ func (t *Tools) rest(ctx context.Context, r proc.WaitResult) proc.WaitResult {
 	if err != nil && more.Reason == "" {
 		return r
 	}
+	gaps := append([]proc.Gap(nil), r.Gaps...)
+	for _, g := range more.Gaps {
+		gaps = append(gaps, proc.Gap{Start: g.Start + len(r.Output), End: g.End + len(r.Output)})
+	}
+	more.Gaps = gaps
 	more.Output = append(r.Output, more.Output...)
 	more.Omitted += r.Omitted
 	return more
@@ -234,10 +239,11 @@ func textResult(text string) *toolspec.Result { return &toolspec.Result{ForLLM: 
 
 func errResult(text string) *toolspec.Result { return &toolspec.Result{ForLLM: text, IsError: true} }
 
-// userResult is a shell_exec result: as before, the output is also offered to
-// the person.
-func userResult(text string, isError bool) *toolspec.Result {
-	return &toolspec.Result{ForLLM: text, ForUser: text, IsError: isError}
+// userResult is a shell_exec result: the output is also offered to the
+// person. text renders it for the model (forModel: command output wrapped
+// as untrusted data) or as it is for the person.
+func userResult(text func(forModel bool) string, isError bool) *toolspec.Result {
+	return &toolspec.Result{ForLLM: text(true), ForUser: text(false), IsError: isError}
 }
 
 func refused(msg string) *toolspec.Result {
