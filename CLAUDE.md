@@ -43,11 +43,11 @@ these rules. Now the `imports_test.go` guard in each package does. Keep them:
   library, `google/uuid`, `golang.org/x/sys` (Windows job objects) and
   provider SDKs.
 - `cogmem` imports only `toolspec`, `fsmode`, `clock`, `hook` (the one model-caller
-  interface, and its `hook.Memory` adapter), the standard library, SQLite,
+  interface, and its `hook.Memory` adapter), `toolkit/untrusted`, the standard library, SQLite,
   `google/uuid` and `yaml.v3`. It never imports `spawnllm`, `models` or
   `ctxengine`.
 - `ctxengine` imports only `spawnllm`, `toolspec`, `fsmode`, `hook` (the one
-  model-caller interface), the standard library and SQLite. It never imports
+  model-caller interface), `toolkit/untrusted`, the standard library and SQLite. It never imports
   `cogmem` or `models`.
 - `modelspec` imports only the standard library. It never imports
   `spawnllm`, and does not log.

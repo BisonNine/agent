@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"go.bison9.com/agent/cogmem/store"
+	"go.bison9.com/agent/toolkit/untrusted"
 )
 
 func sampleInput() Input {
@@ -570,5 +571,18 @@ func TestMemoryViewCarriesAgeInDays(t *testing.T) {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("view carries %q; days were chosen over a timestamp: %s", unwanted, got)
 		}
+	}
+}
+
+// A message holding a wrapped block keeps the block's end marker when cut.
+func TestTruncateTextClosesWrappedBlock(t *testing.T) {
+	text := "[forwarded message]\n" + untrusted.Wrap("a forwarded message", strings.Repeat("€", 500))
+	out, cut := TruncateText(text, 300)
+	head, found := strings.CutSuffix(out, " …[truncated]")
+	if !cut || !found || len(head) > 300 {
+		t.Fatalf("TruncateText = %q, %v", out, cut)
+	}
+	if inner, ok := untrusted.Unwrap(strings.TrimPrefix(head, "[forwarded message]\n")); !ok || inner == "" {
+		t.Fatalf("truncated block is not closed with its own marker: %q", head)
 	}
 }

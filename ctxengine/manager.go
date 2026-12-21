@@ -21,6 +21,7 @@ import (
 	"go.bison9.com/agent/fsmode"
 	"go.bison9.com/agent/hook"
 	"go.bison9.com/agent/spawnllm"
+	"go.bison9.com/agent/toolkit/untrusted"
 )
 
 // Manager implements ContextManager over a SessionStore. The system prompt is
@@ -882,7 +883,8 @@ func (m *Manager) archiveContentLimit() int {
 }
 
 // archiveTruncateContent returns a shallow copy of msg with Content truncated
-// to maxBytes if it exceeds that limit. The original msg is not mutated.
+// to maxBytes if it exceeds that limit, never splitting a rune or leaving a
+// wrapped block open (untrusted.Truncate). The original msg is not mutated.
 func archiveTruncateContent(msg spawnllm.Message, maxBytes int) spawnllm.Message {
 	if maxBytes <= 0 {
 		maxBytes = archiveContentMaxBytes
@@ -897,8 +899,9 @@ func archiveTruncateContent(msg spawnllm.Message, maxBytes int) spawnllm.Message
 		return msg
 	}
 	original := len(msg.Content)
-	msg.Content = msg.Content[:maxBytes] +
-		fmt.Sprintf("\n[content truncated: %d bytes total, first %d shown]", original, maxBytes)
+	kept := untrusted.Truncate(msg.Content, maxBytes)
+	msg.Content = kept +
+		fmt.Sprintf("\n[content truncated: %d bytes total, first %d shown]", original, len(kept))
 	return msg
 }
 

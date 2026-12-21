@@ -24,6 +24,7 @@ import (
 	"go.bison9.com/agent/ctxengine/session"
 	"go.bison9.com/agent/hook"
 	"go.bison9.com/agent/spawnllm"
+	"go.bison9.com/agent/toolkit/untrusted"
 )
 
 // maxCompressAttempts bounds the number of hook.Caller.Complete calls one
@@ -933,6 +934,19 @@ func collapseRetainedCronRuns(stored []memory.StoredMessage, noise NoiseKeyFunc)
 	return result
 }
 
+// runePrefixLen returns the length in bytes of the first maxRunes runes of s,
+// and whether s has more runes than that.
+func runePrefixLen(s string, maxRunes int) (int, bool) {
+	n := 0
+	for i := range s {
+		if n == maxRunes {
+			return i, true
+		}
+		n++
+	}
+	return len(s), false
+}
+
 // truncateRunes returns s clipped to at most maxRunes runes, appending an
 // ellipsis when truncation occurs.
 func truncateRunes(s string, maxRunes int) string {
@@ -1298,11 +1312,11 @@ func (m *Manager) applyLargeMsgChecks(conv []spawnllm.Message) {
 				}
 				continue
 			}
-			// Truncate: threshold * 5/2 runes is the char limit.
+			// Truncate: threshold * 5/2 runes is the char limit. A wrapped
+			// block the cut falls inside keeps its end marker.
 			maxRunes := threshold * 5 / 2
-			runes := []rune(conv[i].Content)
-			if len(runes) > maxRunes {
-				conv[i].Content = string(runes[:maxRunes]) + " [**TRUNCATED DUE TO SIZE**]"
+			if maxBytes, over := runePrefixLen(conv[i].Content, maxRunes); over {
+				conv[i].Content = untrusted.Truncate(conv[i].Content, maxBytes) + " [**TRUNCATED DUE TO SIZE**]"
 			}
 		}
 	}

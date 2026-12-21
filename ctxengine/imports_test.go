@@ -17,8 +17,9 @@ import (
 
 // ctxengine sits above spawnllm and toolspec. It may import only its own
 // packages, spawnllm, toolspec, fsmode, hook (for the one model-caller
-// interface, hook.Caller, which its summaries take), the standard library
-// and SQLite; never cogmem, models or the loop. Test files are held to the
+// interface, hook.Caller, which its summaries take), toolkit/untrusted
+// (standard library only; it cuts text without leaving a wrapped block
+// open), the standard library and SQLite; never cogmem, models or the loop. Test files are held to the
 // same rule.
 func TestImportsRespectLayering(t *testing.T) {
 	allowed := []string{
@@ -27,6 +28,7 @@ func TestImportsRespectLayering(t *testing.T) {
 		"go.bison9.com/agent/toolspec",
 		"go.bison9.com/agent/fsmode",
 		"go.bison9.com/agent/hook",
+		"go.bison9.com/agent/toolkit/untrusted",
 		"modernc.org/sqlite",
 	}
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {

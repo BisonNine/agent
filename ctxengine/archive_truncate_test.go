@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go.bison9.com/agent/spawnllm"
+	"go.bison9.com/agent/toolkit/untrusted"
 )
 
 // TestArchiveTruncate_DefaultCapIs256K pins the default tool cap: the archive
@@ -83,5 +84,19 @@ func TestArchiveTruncate_ShortContentUntouched(t *testing.T) {
 	msg := spawnllm.Message{Role: "tool", Content: "small"}
 	if got := archiveTruncateContent(msg, archiveContentMaxBytes); got.Content != "small" {
 		t.Errorf("short content altered: %q", got.Content)
+	}
+}
+
+// TestArchiveTruncate_ClosesWrappedBlock: a wrapped tool result cut to the
+// cap keeps its end marker, and the note follows outside the block.
+func TestArchiveTruncate_ClosesWrappedBlock(t *testing.T) {
+	block := untrusted.Wrap("a web page", strings.Repeat("€", 4096))
+	got := archiveTruncateContent(spawnllm.Message{Role: "tool", Content: block}, 4096)
+	head, _, found := strings.Cut(got.Content, "\n[content truncated:")
+	if !found || len(head) > 4096 {
+		t.Fatalf("no note or head over the cap: %d bytes", len(head))
+	}
+	if inner, ok := untrusted.Unwrap(head); !ok || inner == "" {
+		t.Fatalf("truncated block is not closed with its own marker: %q", head[len(head)-100:])
 	}
 }

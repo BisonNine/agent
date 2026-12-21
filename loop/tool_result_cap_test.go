@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"go.bison9.com/agent/toolkit/untrusted"
 )
 
 func TestToolResultCap_Bounds(t *testing.T) {
@@ -89,5 +91,37 @@ func TestCapToolResult_ErrorTextNeverBelowFourKiB(t *testing.T) {
 	big := strings.Repeat("e", ToolResultCap(0)+1)
 	if got := CapToolResult(big, true, 0); !strings.Contains(got, "[output truncated") {
 		t.Fatal("oversized error text was not capped")
+	}
+}
+
+// A wrapped result that is cut keeps its end marker: the kept head of the
+// block is closed with its own marker, and the note follows outside it.
+func TestCapToolResult_ClosesWrappedBlock(t *testing.T) {
+	limit := ToolResultCap(0)
+	const prefix = "MCP tool returned error:\n"
+	for name, content := range map[string]string{
+		"one block":         untrusted.Wrap("the tool trello_search", strings.Repeat("€", limit)),
+		"prefix then block": prefix + untrusted.Wrap("the tool trello_search", strings.Repeat("x", limit)),
+		"several blocks": untrusted.Wrap("a web page", strings.Repeat("a", limit/2)) + "\n" +
+			untrusted.Wrap("a web page", strings.Repeat("b", limit)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := CapToolResult(content, name == "prefix then block", 0)
+			head, note, found := strings.Cut(got, "\n[output truncated: kept ")
+			if !found {
+				t.Fatalf("no truncation note; tail=%q", got[len(got)-200:])
+			}
+			if len(head) > limit || !utf8.ValidString(head) {
+				t.Fatalf("head is %d bytes (cap %d), valid UTF-8 %v", len(head), limit, utf8.ValidString(head))
+			}
+			if !strings.HasPrefix(note, fmt.Sprintf("%d of %d characters.", len(head), len(content))) {
+				t.Fatalf("note = %q", note)
+			}
+			last := head[strings.LastIndex(head, "\n<<<UNTRUSTED_CONTENT id="):]
+			block := head[strings.LastIndex(head[:len(head)-len(last)], "\n")+1:]
+			if inner, ok := untrusted.Unwrap(block); !ok || inner == "" {
+				t.Fatalf("last block is not closed with its own marker:\n%s", head[len(head)-300:])
+			}
+		})
 	}
 }

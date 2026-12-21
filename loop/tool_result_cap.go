@@ -7,7 +7,8 @@ package loop
 
 import (
 	"fmt"
-	"unicode/utf8"
+
+	"go.bison9.com/agent/toolkit/untrusted"
 )
 
 // A tool result is spliced into the current turn, which compaction cannot
@@ -38,9 +39,11 @@ func ToolResultCap(contextWindow int) int {
 // CapToolResult truncates content to ToolResultCap(contextWindow), keeping
 // the head (never splitting a rune) and appending a marker that tells the
 // model how to see the rest; content within the cap is returned unchanged.
-// Error text (isError) is never cut below 4 KiB. The engine applies it to
-// every tool result it stores; a host applies it to tool results it
-// delivers itself, so they are capped alike.
+// A wrapped block (untrusted.Wrap) the cut falls inside is closed with its
+// own end marker, and the marker follows it, outside the block
+// (untrusted.Truncate). Error text (isError) is never cut below 4 KiB. The
+// engine applies it to every tool result it stores; a host applies it to
+// tool results it delivers itself, so they are capped alike.
 func CapToolResult(content string, isError bool, contextWindow int) string {
 	limit := ToolResultCap(contextWindow)
 	if isError && limit < toolErrorMinChars {
@@ -49,12 +52,8 @@ func CapToolResult(content string, isError bool, contextWindow int) string {
 	if len(content) <= limit {
 		return content
 	}
-	// Back off a continuation byte so a multi-byte rune is not split.
-	cut := limit
-	for cut > 0 && cut > limit-utf8.UTFMax && !utf8.RuneStart(content[cut]) {
-		cut--
-	}
+	kept := untrusted.Truncate(content, limit)
 	return fmt.Sprintf("%s\n[output truncated: kept %d of %d characters. "+
 		"Use the tool's paging/range options or a narrower query to see more.]",
-		content[:cut], cut, len(content))
+		kept, len(kept), len(content))
 }
