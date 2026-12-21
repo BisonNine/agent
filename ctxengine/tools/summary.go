@@ -12,6 +12,7 @@ import (
 	"go.bison9.com/agent/ctxengine"
 	"go.bison9.com/agent/ctxengine/internal/iox"
 	"go.bison9.com/agent/ctxengine/memory"
+	"go.bison9.com/agent/toolkit/untrusted"
 	"go.bison9.com/agent/toolspec"
 )
 
@@ -149,6 +150,6 @@ func (h Host) summaryGet(call *toolspec.ToolCall) (*toolspec.Result, error) {
 		fmt.Fprintf(&sb, ", profile %s", rec.Profile)
 	}
 	sb.WriteString(")\n\n")
-	sb.WriteString(rendered)
+	sb.WriteString(untrusted.Wrap(ctxengine.SummarySource, rendered))
 	return textResult(sb.String()), nil
 }

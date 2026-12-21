@@ -6,7 +6,6 @@
 package tools
 
 import (
-	"encoding/json"
 	"strings"
 	"time"
 
@@ -96,13 +95,9 @@ func (h Host) search(call *toolspec.ToolCall) (*toolspec.Result, error) {
 			Seq:       res.Seq,
 			Role:      res.Message.Role,
 			Source:    res.Message.Source,
-			Content:   res.Message.Content,
+			Content:   quoted(res.Message.Content),
 			CreatedAt: res.CreatedAt,
 		}
 	}
-	out, err := json.Marshal(entries)
-	if err != nil {
-		return errResult("encode error: " + err.Error()), nil
-	}
-	return textResult(string(out)), nil
+	return archived(entries)
 }

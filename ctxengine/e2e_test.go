@@ -33,6 +33,7 @@ import (
 	"go.bison9.com/agent/ctxengine/session"
 	"go.bison9.com/agent/hook"
 	"go.bison9.com/agent/spawnllm"
+	"go.bison9.com/agent/toolkit/untrusted"
 )
 
 // e2eKey carries a ':' so the on-disk sanitisation is exercised too.
@@ -430,11 +431,11 @@ func TestE2E_FullLoopCompactsOnRealStore(t *testing.T) {
 		t.Fatalf("system message does not open with the two layers:\n%s", sys)
 	}
 	block := strings.TrimPrefix(sys, prefix)
-	if !strings.HasPrefix(block, summaryDataOpen+"\n"+summaryDataHeader) || !strings.HasSuffix(block, rendered+"\n"+summaryDataClose) {
+	if src, content, ok := untrusted.UnwrapSource(block); !ok || src != SummarySource || content != rendered {
 		t.Fatalf("the block after the layers is not the rendered summary as a data block:\n%s", block)
 	}
-	if strings.Count(sys, summaryDataOpen) != 1 {
-		t.Errorf("summary block appears %d times", strings.Count(sys, summaryDataOpen))
+	if n := strings.Count(sys, "<<<UNTRUSTED_CONTENT id="); n != 1 {
+		t.Errorf("summary block appears %d times", n)
 	}
 	assertWellFormed(t, last)
 
@@ -581,7 +582,8 @@ func TestE2E_CloseAndReopenPreservesState(t *testing.T) {
 	if asmAfter.Changed() {
 		t.Errorf("reopened Assemble rewrote history: %+v", asmAfter)
 	}
-	if asmAfter.Messages[0].Content != asmBefore.Messages[0].Content {
+	// A reopened manager wraps the summary afresh: only the block id differs.
+	if blockIDs(asmAfter.Messages[0].Content) != blockIDs(asmBefore.Messages[0].Content) {
 		t.Errorf("system message differs after reopen:\n%s\nwant:\n%s", asmAfter.Messages[0].Content, asmBefore.Messages[0].Content)
 	}
 	if !reflect.DeepEqual(asmAfter.Messages[1:], asmBefore.Messages[1:]) {
@@ -1799,3 +1801,10 @@ func TestE2E_StaleSummaryIsNotCheckpointedAgain(t *testing.T) {
 			stateBefore.SummaryModel, stateBefore.SummaryGeneratedAt, stateAfter.SummaryModel, stateAfter.SummaryGeneratedAt)
 	}
 }
+
+// blockIDRE matches the id of an untrusted block's markers.
+var blockIDRE = regexp.MustCompile(`(UNTRUSTED_CONTENT id=)[0-9a-f]{16}>>>`)
+
+// blockIDs is s with every untrusted block id replaced by a fixed one, for
+// comparing text two managers wrapped.
+func blockIDs(s string) string { return blockIDRE.ReplaceAllString(s, "${1}0000000000000000>>>") }

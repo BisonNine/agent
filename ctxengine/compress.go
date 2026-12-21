@@ -7,7 +7,6 @@ package ctxengine
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -957,19 +956,9 @@ func truncateRunes(s string, maxRunes int) string {
 	return string(r[:maxRunes]) + "…"
 }
 
-// toolOutputOpen and toolOutputClose delimit a tool result in the summarizer
-// input. The id is random per summarization call, so text inside a result
-// cannot forge the closing marker without guessing it — and any marker it does
-// carry is neutralised anyway (neutralizeToolOutput).
-func toolOutputOpen(id string) string  { return "<<<TOOL_OUTPUT id=" + id + ">>>" }
-func toolOutputClose(id string) string { return "<<<END_TOOL_OUTPUT id=" + id + ">>>" }
-
-// newToolOutputID returns the per-call random id for the tool-output markers.
-func newToolOutputID() string {
-	var b [8]byte
-	_, _ = rand.Read(b[:]) // crypto/rand.Read does not return an error on supported platforms
-	return hex.EncodeToString(b[:])
-}
+// toolResultSource names a tool result in the summarizer input when it was
+// not stored already wrapped (one that was keeps the source it named).
+const toolResultSource = "a tool result"
 
 // transcriptFramingRe matches the "[#N] [role]" header the summarizer input
 // frames every message with. Tool text carrying one could pass itself off as
@@ -977,29 +966,34 @@ func newToolOutputID() string {
 // would do.
 var transcriptFramingRe = regexp.MustCompile(`\[#\d+\]\s*\[[A-Za-z_]+\]`)
 
-// neutralizeToolOutput rewrites tool text so it cannot impersonate a
-// transcript turn or a block marker: a framing header gets its '#' escaped
-// ("[#3] [user]" becomes "[\#3] [user]") and any "<<<" or ">>>" run gets a
-// backslash inserted, so neither matches what the framing or the markers
-// look like. The rewrite is visible and reversible by eye; the summarizer
-// still sees what the tool said, just not as structure.
-func neutralizeToolOutput(s string) string {
-	s = transcriptFramingRe.ReplaceAllStringFunc(s, func(m string) string {
+// escapeFraming rewrites tool text so it cannot impersonate a transcript
+// turn: a framing header gets its '#' escaped ("[#3] [user]" becomes
+// "[\#3] [user]"). untrusted.Neutralise does not do this, since the framing
+// is this transcript's own, so it is a step before the text is wrapped.
+func escapeFraming(s string) string {
+	return transcriptFramingRe.ReplaceAllStringFunc(s, func(m string) string {
 		return strings.Replace(m, "[#", `[\#`, 1)
 	})
-	s = strings.ReplaceAll(s, "<<<", `<\<<`)
-	s = strings.ReplaceAll(s, ">>>", `>\>>`)
-	return s
+}
+
+// toolResultBlock is a tool result for the summarizer input: one untrusted
+// block, its framing escaped. A result stored already wrapped is unwrapped
+// first and wrapped again with its own source, so it is never wrapped twice.
+func toolResultBlock(content string) string {
+	source, body := toolResultSource, content
+	if src, inner, ok := untrusted.UnwrapSource(content); ok {
+		source, body = src, inner
+	}
+	return untrusted.Wrap(source, escapeFraming(body))
 }
 
 // formatStoredMessagesForSummary renders the messages to summarize as the
-// framed transcript the summarizer prompt describes. Tool results are wrapped
-// in TOOL_OUTPUT markers and neutralised (neutralizeToolOutput), so fetched
+// framed transcript the summarizer prompt describes. Tool results are
+// untrusted blocks with their framing escaped (toolResultBlock), so fetched
 // content cannot fake a user turn; the prompt tells the model those blocks
 // are data.
 func formatStoredMessagesForSummary(stored []memory.StoredMessage, noise NoiseKeyFunc) string {
 	stored = collapseRepetitiveRuns(stored, noise)
-	toolID := newToolOutputID()
 	var sb strings.Builder
 	for _, sm := range stored {
 		fmt.Fprintf(&sb, "[#%d] [%s]\n", sm.Seq, sm.Role)
@@ -1011,11 +1005,11 @@ func formatStoredMessagesForSummary(stored []memory.StoredMessage, noise NoiseKe
 		}
 		switch {
 		case sm.Role == "tool":
-			body := "<empty>"
-			if strings.TrimSpace(sm.Content) != "" {
-				body = neutralizeToolOutput(sm.Content)
+			if strings.TrimSpace(sm.Content) == "" {
+				sb.WriteString("content: <empty>\n")
+			} else {
+				fmt.Fprintf(&sb, "content:\n%s\n", toolResultBlock(sm.Content))
 			}
-			fmt.Fprintf(&sb, "content:\n%s\n%s\n%s\n", toolOutputOpen(toolID), body, toolOutputClose(toolID))
 		case strings.TrimSpace(sm.Content) != "":
 			fmt.Fprintf(&sb, "content:\n%s\n", sm.Content)
 		default:

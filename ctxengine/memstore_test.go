@@ -14,6 +14,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,7 +88,12 @@ func runScenario(t *testing.T, store scenarioStore) scenarioResult {
 		for i := range asm.Messages {
 			asm.Messages[i].Content = renderedTimeRE.ReplaceAllString(asm.Messages[i].Content, "TIME")
 		}
-		r.Assemblies = append(r.Assemblies, asm.Messages)
+		// Each store's manager wraps the summary with its own block id.
+		msgs := slices.Clone(asm.Messages)
+		for i := range msgs {
+			msgs[i].Content = blockIDs(msgs[i].Content)
+		}
+		r.Assemblies = append(r.Assemblies, msgs)
 		r.Evictions = append(r.Evictions, asm.Evictions...)
 		r.Compacted = r.Compacted || asm.Compacted
 	}

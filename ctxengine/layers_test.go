@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"go.bison9.com/agent/spawnllm"
+	"go.bison9.com/agent/toolkit/untrusted"
 )
 
 // TestComposeSystem_Order pins the composition order: the layers without
@@ -65,13 +66,12 @@ func TestBuild_SummaryBlockWrapped(t *testing.T) {
 	sys := asm.Messages[0].Content
 	iStatic := strings.Index(sys, "STATIC")
 	iToken := strings.Index(sys, "TOKEN")
-	iOpen := strings.Index(sys, summaryDataOpen)
-	iHeader := strings.Index(sys, summaryDataHeader)
+	iNotice := strings.Index(sys, untrusted.Notice(SummarySource))
 	iGoal := strings.Index(sys, "finish the outline")
-	if iStatic < 0 || iStatic >= iToken || iToken >= iOpen || iOpen >= iHeader || iHeader >= iGoal {
+	if iStatic < 0 || iStatic >= iToken || iToken >= iNotice || iNotice >= iGoal {
 		t.Fatalf("system message order wrong:\n%s", sys)
 	}
-	if !strings.HasSuffix(sys, summaryDataClose) {
+	if _, ok := untrusted.Unwrap(sys[iNotice:]); !ok {
 		t.Fatalf("summary block must end the system message:\n%s", sys)
 	}
 	if asm.Messages[1].Content != "hi" {
