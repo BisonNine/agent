@@ -74,9 +74,9 @@ func TestProviderChat_StreamingPlainText(t *testing.T) {
 	}
 }
 
-func TestProviderChat_NonStreamingWhenNoCallback(t *testing.T) {
-	// Nil callback in the option must NOT trigger streaming; the request must
-	// omit the stream flag and use the single-shot JSON handler.
+func TestProviderChat_NilCallbackStreamsAndReadsJSONReply(t *testing.T) {
+	// A nil callback still asks to stream; an endpoint that answers with a
+	// single JSON reply instead is read as one.
 	var reqBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
@@ -95,8 +95,8 @@ func TestProviderChat_NonStreamingWhenNoCallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Chat() error = %v", err)
 	}
-	if _, ok := reqBody["stream"]; ok {
-		t.Fatalf("stream flag set despite nil callback")
+	if reqBody["stream"] != true {
+		t.Fatalf("request stream = %v, want true", reqBody["stream"])
 	}
 	if out.Content != "ok" {
 		t.Fatalf("Content = %q, want ok", out.Content)

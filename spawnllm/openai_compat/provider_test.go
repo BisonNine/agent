@@ -673,15 +673,15 @@ func TestProviderChat_ForwardsModelIDUnchanged(t *testing.T) {
 
 func TestProvider_RequestTimeoutDefault(t *testing.T) {
 	p := NewProviderWithMaxTokensFieldAndTimeout("key", "https://example.com/v1", "", "", 0)
-	if p.httpClient.Timeout != defaultRequestTimeout {
-		t.Fatalf("http timeout = %v, want %v", p.httpClient.Timeout, defaultRequestTimeout)
+	if p.requestTimeout != defaultRequestTimeout {
+		t.Fatalf("request timeout = %v, want %v", p.requestTimeout, defaultRequestTimeout)
 	}
 }
 
 func TestProvider_RequestTimeoutOverride(t *testing.T) {
 	p := NewProviderWithMaxTokensFieldAndTimeout("key", "https://example.com/v1", "", "", 300)
-	if p.httpClient.Timeout != 300*time.Second {
-		t.Fatalf("http timeout = %v, want %v", p.httpClient.Timeout, 300*time.Second)
+	if p.requestTimeout != 300*time.Second {
+		t.Fatalf("request timeout = %v, want %v", p.requestTimeout, 300*time.Second)
 	}
 }
 
@@ -716,8 +716,8 @@ func TestProvider_MaxTokensFieldConstructorsApplyOptions(t *testing.T) {
 			if p.maxTokensField != "max_completion_tokens" {
 				t.Fatalf("maxTokensField = %q, want %q", p.maxTokensField, "max_completion_tokens")
 			}
-			if p.httpClient.Timeout != tt.wantTimeout {
-				t.Fatalf("http timeout = %v, want %v (caller options apply last)", p.httpClient.Timeout, tt.wantTimeout)
+			if p.requestTimeout != tt.wantTimeout {
+				t.Fatalf("request timeout = %v, want %v (caller options apply last)", p.requestTimeout, tt.wantTimeout)
 			}
 		})
 	}
@@ -766,15 +766,15 @@ func TestProvider_FunctionalOptionMaxTokensField(t *testing.T) {
 
 func TestProvider_FunctionalOptionRequestTimeout(t *testing.T) {
 	p := NewProvider("key", "https://example.com/v1", "", WithRequestTimeout(45*time.Second))
-	if p.httpClient.Timeout != 45*time.Second {
-		t.Fatalf("http timeout = %v, want %v", p.httpClient.Timeout, 45*time.Second)
+	if p.requestTimeout != 45*time.Second {
+		t.Fatalf("request timeout = %v, want %v", p.requestTimeout, 45*time.Second)
 	}
 }
 
 func TestProvider_FunctionalOptionRequestTimeoutNonPositive(t *testing.T) {
 	p := NewProvider("key", "https://example.com/v1", "", WithRequestTimeout(-1*time.Second))
-	if p.httpClient.Timeout != defaultRequestTimeout {
-		t.Fatalf("http timeout = %v, want %v", p.httpClient.Timeout, defaultRequestTimeout)
+	if p.requestTimeout != defaultRequestTimeout {
+		t.Fatalf("request timeout = %v, want %v", p.requestTimeout, defaultRequestTimeout)
 	}
 }
 

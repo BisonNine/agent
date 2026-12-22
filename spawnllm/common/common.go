@@ -40,11 +40,16 @@ type (
 	ReasoningDetail        = protocoltypes.ReasoningDetail
 )
 
+// DefaultRequestTimeout is the request timeout of a provider given none. For
+// the streaming providers' chat calls it is the most they wait for data
+// (see WatchIdle), not a limit on the whole call.
 const DefaultRequestTimeout = 120 * time.Second
 
 // TextDeltaOption is the options-map key under which a caller may supply a
-// TextDeltaFunc to opt into token streaming (SSE). When absent (or nil),
-// providers keep their single-shot request/response behavior unchanged.
+// TextDeltaFunc that receives the reply's text as it arrives. The streaming
+// providers (openai_compat, openai_responses, anthropic_messages, azure)
+// stream every chat call whether or not one is given; without one the
+// deltas are dropped.
 const TextDeltaOption = "on_text_delta"
 
 // TextDeltaFunc is invoked with each non-empty assistant text delta as it

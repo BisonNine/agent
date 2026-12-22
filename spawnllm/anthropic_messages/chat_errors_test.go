@@ -22,7 +22,7 @@ import (
 	"go.bison9.com/agent/spawnllm/internal/launch/launchtest"
 )
 
-func TestNewProviderWithTimeout_SetsClientTimeout(t *testing.T) {
+func TestNewProviderWithTimeout_SetsRequestTimeout(t *testing.T) {
 	tests := []struct {
 		name    string
 		seconds int
@@ -35,7 +35,7 @@ func TestNewProviderWithTimeout_SetsClientTimeout(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := NewProviderWithTimeout("k", "", tt.seconds, nil)
-			if got := p.httpClient.Timeout; got != tt.want {
+			if got := p.requestTimeout; got != tt.want {
 				t.Errorf("timeout = %v, want %v", got, tt.want)
 			}
 		})

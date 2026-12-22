@@ -47,7 +47,10 @@ type Provider struct {
 	apiKey     string
 	apiBase    string
 	httpClient *http.Client
-	logger     *slog.Logger // the host's logger; nil discards
+	// requestTimeout bounds each wait for data from the server on a chat
+	// call (common.WatchIdle), not the whole call.
+	requestTimeout time.Duration
+	logger         *slog.Logger // the host's logger; nil discards
 }
 
 // Option configures a Provider.
@@ -86,7 +89,10 @@ func NewProvider(apiKey, apiBase string, opts ...Option) *Provider {
 	return NewProviderWithTimeout(apiKey, apiBase, 0, opts...)
 }
 
-// NewProviderWithTimeout creates a provider with custom request timeout.
+// NewProviderWithTimeout creates a provider whose chat calls may go
+// timeoutSeconds without data from the server (the wait for the response
+// headers and each gap in the streamed reply); 0 or less keeps the default.
+// A reply that keeps arriving is not cut off; the caller's context still is.
 func NewProviderWithTimeout(apiKey, apiBase string, timeoutSeconds int, opts ...Option) *Provider {
 	baseURL := normalizeBaseURL(apiBase)
 	timeout := defaultRequestTimeout
@@ -95,11 +101,10 @@ func NewProviderWithTimeout(apiKey, apiBase string, timeoutSeconds int, opts ...
 	}
 
 	p := &Provider{
-		apiKey:  apiKey,
-		apiBase: baseURL,
-		httpClient: &http.Client{
-			Timeout: timeout,
-		},
+		apiKey:         apiKey,
+		apiBase:        baseURL,
+		httpClient:     &http.Client{},
+		requestTimeout: timeout,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -146,7 +151,7 @@ func (p *Provider) chat(
 	tools []ToolDefinition,
 	model string,
 	options map[string]any,
-) (*LLMResponse, error) {
+) (_ *LLMResponse, err error) {
 	if p.apiKey == "" {
 		return nil, errors.New("API key not configured")
 	}
@@ -157,14 +162,14 @@ func (p *Provider) chat(
 		return nil, fmt.Errorf("building request body: %w", err)
 	}
 
-	// Streaming is opt-in: only when the caller supplied a non-nil delta
-	// callback. Absent it, the request body and response handling stay on the
-	// unchanged single-shot path.
-	streamCB, streaming := options[common.TextDeltaOption].(common.TextDeltaFunc)
-	streaming = streaming && streamCB != nil
-	if streaming {
-		requestBody["stream"] = true
+	// Every call streams, so that requestTimeout can bound the wait for data
+	// rather than the whole call. The caller's delta callback, when it gave
+	// one, receives the text as it arrives; without one the deltas are dropped.
+	streamCB, ok := options[common.TextDeltaOption].(common.TextDeltaFunc)
+	if !ok || streamCB == nil {
+		streamCB = func(string) {}
 	}
+	requestBody["stream"] = true
 
 	// Serialize to JSON
 	jsonBody, err := json.Marshal(requestBody)
@@ -178,8 +183,12 @@ func (p *Provider) chat(
 		return nil, fmt.Errorf("building endpoint URL: %w", err)
 	}
 
+	reqCtx, watch := common.WatchIdle(ctx, p.requestTimeout)
+	defer watch.Stop()
+	defer func() { err = watch.Err(err) }()
+
 	// Create HTTP request
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewReader(jsonBody))
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpointURL, bytes.NewReader(jsonBody))
 	if err != nil {
 		return nil, fmt.Errorf("creating HTTP request: %w", err)
 	}
@@ -199,6 +208,8 @@ func (p *Provider) chat(
 		return httpErrorResponse(model, "error", elapsed, bytesSent, 0),
 			fmt.Errorf("executing HTTP request: %w", err)
 	}
+	watch.Touch()
+	resp.Body = watch.Body(resp.Body)
 	launch.HTTPStatus(ctx, resp.StatusCode)
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil {
@@ -208,8 +219,9 @@ func (p *Provider) chat(
 
 	// Streaming reads the body incrementally; the single-shot path below slurps
 	// the whole body. The non-200 error mapping is shared: both paths fall
-	// through to the status switch after reading the body.
-	if streaming && resp.StatusCode == http.StatusOK {
+	// through to the status switch after reading the body. A single JSON reply
+	// from an endpoint that ignores stream is read as one.
+	if resp.StatusCode == http.StatusOK && common.IsEventStream(resp) {
 		return p.readStream(resp, streamCB, model, bytesSent, start)
 	}
 
