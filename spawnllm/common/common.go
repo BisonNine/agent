@@ -270,6 +270,9 @@ func ParseResponse(body io.Reader, toolNames map[string]struct{}, opts ...ParseO
 				CachedTokens     *int `json:"cached_tokens"`
 				CacheWriteTokens *int `json:"cache_write_tokens"`
 			} `json:"prompt_tokens_details"`
+			CompletionTokensDetails *struct {
+				ReasoningTokens int `json:"reasoning_tokens"`
+			} `json:"completion_tokens_details"`
 			// Cost is OpenRouter's charge for the request, in credits (US
 			// dollars); nil when the response has none.
 			Cost *float64 `json:"cost"`
@@ -408,6 +411,14 @@ func ParseResponse(body io.Reader, toolNames map[string]struct{}, opts ...ParseO
 	if u := apiResponse.Usage; u != nil {
 		promptTokens, promptOK := ReportedCount(u.PromptTokens)
 		status.OutputTokens, status.Reported.OutputTokens = ReportedCount(u.CompletionTokens)
+		// OpenAI's completion_tokens includes the reasoning tokens; xAI's
+		// does not, and adds them to total_tokens separately. Reasoning is
+		// billed as output, so when the totals show it was left out, count it.
+		if d := u.CompletionTokensDetails; d != nil && d.ReasoningTokens > 0 &&
+			status.Reported.OutputTokens && u.TotalTokens > 0 &&
+			promptTokens+status.OutputTokens+d.ReasoningTokens == u.TotalTokens {
+			status.OutputTokens += d.ReasoningTokens
+		}
 		usage = &UsageInfo{
 			PromptTokens:     promptTokens,
 			CompletionTokens: status.OutputTokens,
@@ -845,4 +856,16 @@ func ReportedCount(p *int) (int, bool) {
 		return 0, false
 	}
 	return *p, true
+}
+
+// IsOpenAIHost reports whether apiBase's host is OpenAI's own API
+// (api.openai.com) or Azure OpenAI (*.openai.azure.com). It matches the parsed
+// hostname, so a proxy whose path mentions either does not match.
+func IsOpenAIHost(apiBase string) bool {
+	u, err := url.Parse(apiBase)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	return host == "api.openai.com" || strings.HasSuffix(host, ".openai.azure.com")
 }
