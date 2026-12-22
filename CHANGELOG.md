@@ -4,6 +4,30 @@ All notable changes to the Bison9 Agent SDK are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.13]
+
+### Added
+
+- `openai_responses` now sends the caller's `prompt_cache_key` option as the
+  top-level request field `prompt_cache_key`, as `openai_compat` already does
+  on the chat protocol, so a conversation keeps hitting the same prompt
+  cache. It goes only to hosts known to accept it: `api.openai.com`,
+  `*.openai.azure.com`, `api.x.ai`, and `api.grok.com`. Other hosts get no
+  field, and `drop_params` can still remove it.
+
+### Fixed
+
+- Output tokens of chat-completions calls (`openai_compat` and `azure`,
+  streamed or not) now include reasoning tokens when the provider leaves
+  them out of `completion_tokens`, as xAI does. When
+  `prompt_tokens + completion_tokens + completion_tokens_details.reasoning_tokens`
+  equals `total_tokens`, `DispatchStatus.OutputTokens` and
+  `UsageInfo.CompletionTokens` report `completion_tokens` plus the reasoning
+  tokens. Before, reasoning, which is billed as output, was not counted, so
+  output tokens and any cost computed from them were too low. Replies whose
+  `completion_tokens` already includes reasoning (OpenAI and OpenRouter) are
+  unchanged.
+
 ## [0.2.12]
 
 ### Added

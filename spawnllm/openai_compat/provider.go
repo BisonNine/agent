@@ -1064,12 +1064,7 @@ func defaultSupportsResponseFormatJSON(protocol string) bool {
 // API and Azure OpenAI support this. All other OpenAI-compatible providers
 // (Mistral, Gemini, DeepSeek, Groq, etc.) reject unknown fields with 422 errors.
 func supportsPromptCacheKey(apiBase string) bool {
-	u, err := url.Parse(apiBase)
-	if err != nil {
-		return false
-	}
-	host := u.Hostname()
-	return host == "api.openai.com" || strings.HasSuffix(host, ".openai.azure.com")
+	return common.IsOpenAIHost(apiBase)
 }
 
 // openRouterSessionIDMax is the longest session_id OpenRouter accepts.

@@ -136,3 +136,21 @@ func TestChatErrorLeavesToolCallsUnknown(t *testing.T) {
 	}
 	launchtest.Unknown(t, "tool_calls", rec.One().ToolCalls)
 }
+
+// A streamed usage chunk whose completion_tokens leaves reasoning out yields
+// output tokens that include it.
+func TestChatStreamCountsExcludedReasoningAsOutput(t *testing.T) {
+	launchtest.Capture(t)
+	body := "data: " + `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}` + "\n\n" +
+		"data: " + `{"choices":[],"usage":{"prompt_tokens":1258,"completion_tokens":1,"total_tokens":1317,` +
+		`"completion_tokens_details":{"reasoning_tokens":58}}}` + "\n\n" +
+		"data: [DONE]\n\n"
+	url, _ := launchtest.Server(t, http.StatusOK, "text/event-stream", body)
+	out, err := NewProvider("k", url, "").Chat(context.Background(), testID, hello, nil, "deploy", nil)
+	if err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	if out.Status.OutputTokens != 59 || out.Usage.CompletionTokens != 59 {
+		t.Errorf("OutputTokens = %d, CompletionTokens = %d, want 59", out.Status.OutputTokens, out.Usage.CompletionTokens)
+	}
+}

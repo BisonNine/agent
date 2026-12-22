@@ -128,3 +128,22 @@ func TestProviderChat_StreamingInBandError(t *testing.T) {
 		t.Fatalf("deltas joined = %q, want partial", strings.Join(deltas, ""))
 	}
 }
+
+// xAI leaves reasoning out of completion_tokens; the streamed reply's usage
+// chunk must still yield output tokens that include it.
+func TestProviderChat_StreamingReasoningTokensCountedAsOutput(t *testing.T) {
+	body := "data: " + `{"model":"m","choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}` + "\n\n" +
+		"data: " + `{"model":"m","choices":[],"usage":{"prompt_tokens":1258,"completion_tokens":1,"total_tokens":1317,` +
+		`"completion_tokens_details":{"reasoning_tokens":58}}}` + "\n\n" +
+		"data: [DONE]\n\n"
+	server := sseServer(t, body, nil)
+	defer server.Close()
+	p := NewProvider("key", server.URL, "")
+	out, err := p.Chat(t.Context(), testID, []Message{{Role: "user", Content: "hi"}}, nil, "m", nil)
+	if err != nil {
+		t.Fatalf("Chat() error = %v", err)
+	}
+	if out.Status.OutputTokens != 59 || out.Usage.CompletionTokens != 59 {
+		t.Errorf("OutputTokens = %d, CompletionTokens = %d, want 59", out.Status.OutputTokens, out.Usage.CompletionTokens)
+	}
+}

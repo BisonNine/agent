@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -291,6 +292,11 @@ func (p *Provider) chat(
 		// reasoning item that precedes a function_call can be replayed next turn
 		// (store=false → no server-side state to chain via previous_response_id).
 		requestBody["include"] = []string{"reasoning.encrypted_content"}
+	}
+	// The caller's cache key keeps a conversation on the same prompt cache.
+	// Only hosts known to accept the field get it; strict ones reject it.
+	if cacheKey, ok := options["prompt_cache_key"].(string); ok && cacheKey != "" && acceptsPromptCacheKey(p.apiBase) {
+		requestBody["prompt_cache_key"] = cacheKey
 	}
 	// Privacy: never persist responses server-side. We rebuild full history each
 	// turn, so previous_response_id chaining is intentionally not used.
@@ -851,6 +857,22 @@ func parseResponse(raw []byte, model, searchTool string, log *slog.Logger) (*LLM
 		st.Reported.InputTokens = inputOK
 	}
 	return out, nil
+}
+
+// acceptsPromptCacheKey reports whether apiBase's host is known to accept the
+// top-level prompt_cache_key field on the Responses API: OpenAI, Azure OpenAI
+// and xAI (api.x.ai, api.grok.com). Other hosts (OpenRouter, Bedrock, a proxy)
+// may reject unknown fields, so they get none.
+func acceptsPromptCacheKey(apiBase string) bool {
+	if common.IsOpenAIHost(apiBase) {
+		return true
+	}
+	u, err := url.Parse(apiBase)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	return host == "api.x.ai" || host == "api.grok.com"
 }
 
 func errorStatus(model, stopReason string, durationMs, bytesSent, bytesReceived int64) *LLMResponse {
