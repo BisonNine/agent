@@ -4,6 +4,51 @@ All notable changes to the Bison9 Agent SDK are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.12]
+
+### Added
+
+- `models.IdleTimedChat(protocol)` reports whether the chat calls of a
+  model on that protocol stream, so that its request timeout is a limit on
+  time without data rather than on the whole call (true for `openai-chat`,
+  `openai-responses`, `azure`, `anthropic` and `anthropic-messages`). A host
+  that puts a deadline of its own on such a call should not derive it from
+  the model's request timeout.
+- `common.IdleTimeoutError`, the error of a call that received no data for
+  its limit ("no data from the model for 300 seconds"). It matches
+  `context.DeadlineExceeded`, so `ClassifyError` reports it as
+  `FailoverTimeout`, as it did the total limit. `common.WatchIdle` and
+  `common.IsEventStream` are the helpers the providers use for it.
+
+### Changed
+
+- Every chat call of the API providers (`openai_compat`, `openai_responses`,
+  `anthropic_messages` and `azure`) now streams, whether or not the caller
+  passes a `TextDeltaOption` callback; without one the text deltas are
+  dropped. The result is the same as before: text, tool calls, usage,
+  reasoning, finish reason, byte counts and error classification.
+  `openai_compat` and `azure` now always send `stream_options` with
+  `include_usage`; a strict endpoint that refuses it can drop it with the
+  model's `drop_params`. An endpoint that answers a streamed request with a
+  single JSON reply is still read correctly.
+- For those calls the request timeout (`WithRequestTimeout`,
+  `NewProviderWithTimeout`, a model's `RequestTimeout`) is now the most
+  time without data from the server: the wait for the response headers and
+  each gap between bytes of the reply. A reply that keeps arriving is no
+  longer cut off at the timeout; the caller's context still ends it. The
+  providers' `http.Client` has no total timeout any more. CLI providers,
+  speech, transcription and image generation keep their total limits.
+- With `response_log_file` set, `openai_compat` logs the reply rebuilt from
+  the stream (as it already did for streamed calls), not the raw bytes.
+
+### Fixed
+
+- A streamed `openai_responses` call whose reply ended with
+  `response.incomplete` (for example at `max_output_tokens`) failed with
+  "stream ended without response.completed event"; it now returns the reply
+  with finish reason `length`, as a single reply does. A `response.failed`
+  event is now an error carrying the response's error message.
+
 ## [0.2.11]
 
 ### Security

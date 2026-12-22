@@ -172,8 +172,9 @@ func TestChat_StreamingErrorEvent(t *testing.T) {
 	}
 }
 
-func TestChat_NonStreamingWhenNoCallback(t *testing.T) {
-	// Nil callback must keep the single-shot JSON path (no stream flag).
+func TestChat_NilCallbackStreamsAndReadsJSONReply(t *testing.T) {
+	// A nil callback still asks to stream; an endpoint that answers with a
+	// single JSON reply instead is read as one.
 	var reqBody map[string]any
 	reply := `{"type":"message","role":"assistant","model":"claude-sonnet-4-6","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -197,8 +198,8 @@ func TestChat_NonStreamingWhenNoCallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Chat error: %v", err)
 	}
-	if _, ok := reqBody["stream"]; ok {
-		t.Fatalf("stream flag set despite nil callback")
+	if reqBody["stream"] != true {
+		t.Fatalf("request stream = %v, want true", reqBody["stream"])
 	}
 	if out.Content != "ok" {
 		t.Fatalf("Content = %q, want ok", out.Content)

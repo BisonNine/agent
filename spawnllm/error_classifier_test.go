@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"go.bison9.com/agent/spawnllm/common"
 )
@@ -243,6 +244,16 @@ func TestClassifyError_TimeoutPatterns(t *testing.T) {
 		if result.Reason != FailoverTimeout {
 			t.Errorf("pattern %q: reason = %q, want timeout", msg, result.Reason)
 		}
+	}
+}
+
+// TestClassifyError_IdleTimeout: a streamed call that got no data for its
+// limit is a timeout, as the total limit it replaces was.
+func TestClassifyError_IdleTimeout(t *testing.T) {
+	err := fmt.Errorf("wrapped: %w", &common.IdleTimeoutError{Limit: 300 * time.Second})
+	result := ClassifyError(err, "openai", "gpt-4")
+	if result == nil || result.Reason != FailoverTimeout {
+		t.Fatalf("ClassifyError = %+v, want a timeout", result)
 	}
 }
 

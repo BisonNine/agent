@@ -77,11 +77,11 @@ func streamOpt(deltas *[]string) map[string]any {
 }
 
 func TestWithRequestTimeout(t *testing.T) {
-	if got := NewProvider("k", "http://x", "", WithRequestTimeout(42*time.Second)).httpClient.Timeout; got != 42*time.Second {
+	if got := NewProvider("k", "http://x", "", WithRequestTimeout(42*time.Second)).requestTimeout; got != 42*time.Second {
 		t.Errorf("timeout = %v, want 42s", got)
 	}
-	def := NewProvider("k", "http://x", "").httpClient.Timeout
-	if got := NewProvider("k", "http://x", "", WithRequestTimeout(0)).httpClient.Timeout; got != def {
+	def := NewProvider("k", "http://x", "").requestTimeout
+	if got := NewProvider("k", "http://x", "", WithRequestTimeout(0)).requestTimeout; got != def {
 		t.Errorf("zero timeout: got %v, want the default %v", got, def)
 	}
 }

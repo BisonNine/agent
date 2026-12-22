@@ -74,6 +74,28 @@ func TestBuildClientProtocols(t *testing.T) {
 	}
 }
 
+// TestIdleTimedChat: exactly the protocols whose chat client is one of the
+// streaming API providers report idle-timed chat calls.
+func TestIdleTimedChat(t *testing.T) {
+	for _, protocol := range modelspec.Protocols() {
+		m := modelspec.Model{ModelName: "m", Model: "id", Provider: "p"}
+		prov := modelspec.Provider{Name: "p", Protocol: protocol, BaseURL: "https://example.invalid/v1", APIKey: "k"}
+		want := false
+		if c, err := buildClient(testSettings(), &m, &prov); err == nil {
+			switch unwrapGuard(c).(type) {
+			case *spawnllm.HTTPProvider, *openai_responses.Provider, *azure.Provider, *anthropicmessages.Provider:
+				want = true
+			}
+		}
+		if got := IdleTimedChat(protocol); got != want {
+			t.Errorf("IdleTimedChat(%q) = %v, want %v", protocol, got, want)
+		}
+	}
+	if IdleTimedChat("") || IdleTimedChat("unknown") {
+		t.Error("an unknown protocol reports idle-timed chat calls")
+	}
+}
+
 func TestBuildClientErrors(t *testing.T) {
 	cases := []struct {
 		name    string

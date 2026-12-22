@@ -64,7 +64,7 @@ type Provider struct {
 	protocol            string              // Protocol prefix (e.g. "openai", "xai", "openrouter"); drives capability gating
 	responseFormatJSON  bool                // Whether this provider may emit response_format=json_object when callers ask for it
 	httpClient          *http.Client
-	requestTimeout      time.Duration // set by WithRequestTimeout; zero keeps the client default
+	requestTimeout      time.Duration // the most a chat call waits for data (WithRequestTimeout); default common.DefaultRequestTimeout
 	logger              *slog.Logger  // the host's logger; nil discards
 
 	logMu      sync.Mutex // serialises appends to responseLogFile across goroutines sharing this Provider
@@ -83,6 +83,11 @@ func WithMaxTokensField(maxTokensField string) Option {
 	}
 }
 
+// WithRequestTimeout sets how long a chat call may go without data from the
+// server: the wait for the response headers and each gap between the bytes
+// of the streamed reply. A reply that keeps arriving is not cut off; the
+// caller's context still is. Zero or less keeps the default
+// (common.DefaultRequestTimeout).
 func WithRequestTimeout(timeout time.Duration) Option {
 	return func(p *Provider) {
 		if timeout > 0 {
@@ -245,8 +250,11 @@ func NewProvider(apiKey, apiBase, proxy string, opts ...Option) *Provider {
 		}
 	}
 	p.httpClient = common.NewHTTPClient(proxy, p.logger)
-	if p.requestTimeout > 0 {
-		p.httpClient.Timeout = p.requestTimeout
+	// Chat calls stream, and requestTimeout bounds each wait for data
+	// (common.WatchIdle), not the whole call.
+	p.httpClient.Timeout = 0
+	if p.requestTimeout <= 0 {
+		p.requestTimeout = defaultRequestTimeout
 	}
 
 	return p
@@ -314,7 +322,7 @@ func (p *Provider) chat(
 	tools []ToolDefinition,
 	model string,
 	options map[string]any,
-) (*LLMResponse, error) {
+) (_ *LLMResponse, err error) {
 	if p.apiBase == "" {
 		return nil, errors.New("API base not configured")
 	}
@@ -343,17 +351,17 @@ func (p *Provider) chat(
 		"messages": serializeMessages(messages, p.strictCompat, p.logger),
 	}
 
-	// Streaming is opt-in: only when the caller supplied a non-nil delta
-	// callback. Absent it, every field below and the response handling stay on
-	// the unchanged single-shot path.
-	streamCB, streaming := options[common.TextDeltaOption].(common.TextDeltaFunc)
-	streaming = streaming && streamCB != nil
-	if streaming {
-		requestBody["stream"] = true
-		// include_usage makes the final SSE chunk carry the usage object, which
-		// the non-streaming shape (and DispatchStatus) needs.
-		requestBody["stream_options"] = map[string]any{"include_usage": true}
+	// Every call streams, so that requestTimeout can bound the wait for data
+	// rather than the whole call. The caller's delta callback, when it gave
+	// one, receives the text as it arrives; without one the deltas are dropped.
+	streamCB, ok := options[common.TextDeltaOption].(common.TextDeltaFunc)
+	if !ok || streamCB == nil {
+		streamCB = func(string) {}
 	}
+	requestBody["stream"] = true
+	// include_usage makes the final SSE chunk carry the usage object, which
+	// the non-streaming shape (and DispatchStatus) needs.
+	requestBody["stream_options"] = map[string]any{"include_usage": true}
 
 	if len(tools) > 0 {
 		requestBody["tools"] = tools
@@ -481,7 +489,11 @@ func (p *Provider) chat(
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.apiBase+"/chat/completions", bytes.NewReader(jsonData))
+	reqCtx, watch := common.WatchIdle(ctx, p.requestTimeout)
+	defer watch.Stop()
+	defer func() { err = watch.Err(err) }()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, p.apiBase+"/chat/completions", bytes.NewReader(jsonData))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -507,12 +519,18 @@ func (p *Provider) chat(
 		return httpErrorStatus(model, "error", time.Since(start).Milliseconds(), bytesSent, 0),
 			fmt.Errorf("failed to send request: %w", err)
 	}
+	watch.Touch()
+	resp.Body = watch.Body(resp.Body)
 	launch.HTTPStatus(ctx, resp.StatusCode)
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil {
 			p.log().DebugContext(ctx, "closing response body", "error", closeErr.Error())
 		}
 	}()
+
+	// An endpoint that ignores stream answers with a single JSON reply, read
+	// as one.
+	streaming := resp.StatusCode == http.StatusOK && common.IsEventStream(resp)
 
 	// When response logging is enabled, slurp the full body up front so we can
 	// append it to the diagnostic file before handing it off to the existing

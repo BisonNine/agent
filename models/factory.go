@@ -148,6 +148,20 @@ func newClient(s *settings, m *modelspec.Model, prov *modelspec.Provider) (spawn
 	return nil, &noChatError{fmt.Sprintf("unknown protocol %q", prov.Protocol)}
 }
 
+// IdleTimedChat reports whether the chat calls of a model on protocol stream,
+// so that its request_timeout bounds the time without data from the server
+// (response headers, or the next bytes of the reply) rather than the whole
+// call: true for the API protocols openai-chat, openai-responses, azure and
+// anthropic. A host that puts a deadline of its own on such a call must not
+// derive it from request_timeout, or a reply still arriving is cut off.
+func IdleTimedChat(protocol string) bool {
+	switch protocol {
+	case "openai-chat", "openai-responses", "azure", "anthropic", "anthropic-messages":
+		return true
+	}
+	return false
+}
+
 // cliSpec is everything a CLI client is started with: the command line
 // (beyond the CLI's own base and trailing arguments) and the environment.
 type cliSpec struct {

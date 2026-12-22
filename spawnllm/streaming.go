@@ -7,10 +7,11 @@ package spawnllm
 
 import "go.bison9.com/agent/spawnllm/common"
 
-// TextDeltaOption is the options-map key a caller sets to opt into token
-// streaming for providers that support it (openai_compat, openai_responses).
-// The value must be a TextDeltaFunc. When the key is absent or the value is
-// nil, providers use their existing single-shot code path unchanged.
+// TextDeltaOption is the options-map key a caller sets to receive the reply's
+// text as it arrives. The value must be a TextDeltaFunc. The API providers
+// (openai_compat, openai_responses, anthropic_messages, azure) stream every
+// chat call, with or without it; when the key is absent or the value is nil,
+// the deltas are simply dropped.
 //
 //	resp, err := provider.Chat(ctx, msgs, tools, model, map[string]any{
 //	    spawnllm.TextDeltaOption: spawnllm.TextDeltaFunc(func(delta string) {
