@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"reflect"
 	"testing"
 	"time"
 
@@ -267,12 +268,15 @@ func TestToolCallOnContext(t *testing.T) {
 
 func TestRunOptions(t *testing.T) {
 	got := hook.ApplyRunOptions(hook.AlreadyStored(), nil, hook.ResetSession(),
-		hook.TurnBudget(time.Hour), hook.AtDepth(2))
-	want := hook.RunOptions{AlreadyStored: true, ResetSession: true, TurnBudget: time.Hour, Depth: 2}
-	if got != want {
+		hook.TurnBudget(time.Hour), hook.AtDepth(2), hook.WithReplyMeta(map[string]string{"run": "r1"}))
+	want := hook.RunOptions{
+		AlreadyStored: true, ResetSession: true, TurnBudget: time.Hour, Depth: 2,
+		ReplyMeta: map[string]string{"run": "r1"},
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ApplyRunOptions = %+v, want %+v", got, want)
 	}
-	if got := hook.ApplyRunOptions(); got != (hook.RunOptions{}) {
+	if got := hook.ApplyRunOptions(); !reflect.DeepEqual(got, hook.RunOptions{}) {
 		t.Fatalf("no options = %+v", got)
 	}
 }

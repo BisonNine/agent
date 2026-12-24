@@ -306,11 +306,19 @@ func (m *Manager) updateCompactionState(op string, apply func(st *memory.Compact
 	}
 }
 
-// addMessage writes msg to the store and, once it has a seq, to the archive,
-// and advances the message count. A store write failure is returned and
-// nothing else happens: an unstored message must not be archived or counted.
-func (m *Manager) addMessage(op string, msg spawnllm.Message) (int64, error) {
-	seq, err := m.store.AddFullMessage(m.sessionKey, msg)
+// addMessage writes msg with meta to the store and, once it has a seq, to
+// the archive (which keeps no meta), and advances the message count. A store
+// that is not a session.MetaAdder is given msg alone. A store write failure
+// is returned and nothing else happens: an unstored message must not be
+// archived or counted.
+func (m *Manager) addMessage(op string, msg spawnllm.Message, meta map[string]string) (int64, error) {
+	var seq int64
+	var err error
+	if ma, ok := m.store.(session.MetaAdder); ok && len(meta) > 0 {
+		seq, err = ma.AddFullMessageWithMeta(m.sessionKey, msg, meta)
+	} else {
+		seq, err = m.store.AddFullMessage(m.sessionKey, msg)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("llmcontext: %s: %w", op, err)
 	}
@@ -320,10 +328,16 @@ func (m *Manager) addMessage(op string, msg spawnllm.Message) (int64, error) {
 }
 
 func (m *Manager) AddUserMessage(ctx context.Context, msg spawnllm.Message) (int64, error) {
+	return m.AddUserMessageWithMeta(ctx, msg, nil)
+}
+
+// AddUserMessageWithMeta is AddUserMessage storing meta with the message
+// (MessageMetaAdder).
+func (m *Manager) AddUserMessageWithMeta(ctx context.Context, msg spawnllm.Message, meta map[string]string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	seq, err := m.addMessage("add user message", msg) //nolint:contextcheck // archive writes go through memory.ArchiveStore, whose API takes no context
+	seq, err := m.addMessage("add user message", msg, meta) //nolint:contextcheck // archive writes go through memory.ArchiveStore, whose API takes no context
 	if err != nil {
 		return 0, err
 	}
@@ -338,10 +352,16 @@ func (m *Manager) AddUserMessage(ctx context.Context, msg spawnllm.Message) (int
 }
 
 func (m *Manager) AddAssistantMessage(ctx context.Context, msg spawnllm.Message) (int64, error) {
+	return m.AddAssistantMessageWithMeta(ctx, msg, nil)
+}
+
+// AddAssistantMessageWithMeta is AddAssistantMessage storing meta with the
+// message (MessageMetaAdder).
+func (m *Manager) AddAssistantMessageWithMeta(ctx context.Context, msg spawnllm.Message, meta map[string]string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	seq, err := m.addMessage("add assistant message", msg) //nolint:contextcheck // archive writes go through memory.ArchiveStore, whose API takes no context
+	seq, err := m.addMessage("add assistant message", msg, meta) //nolint:contextcheck // archive writes go through memory.ArchiveStore, whose API takes no context
 	if err != nil {
 		return 0, err
 	}
@@ -360,11 +380,17 @@ func (m *Manager) AddAssistantMessage(ctx context.Context, msg spawnllm.Message)
 // Does NOT trigger a compression check — compression is deferred to the next
 // Assemble so that the check runs once per dispatch rather than after every
 // tool-call message.
-func (m *Manager) AddToolCallMessage(_ context.Context, msg spawnllm.Message) (int64, error) {
+func (m *Manager) AddToolCallMessage(ctx context.Context, msg spawnllm.Message) (int64, error) {
+	return m.AddToolCallMessageWithMeta(ctx, msg, nil)
+}
+
+// AddToolCallMessageWithMeta is AddToolCallMessage storing meta with the
+// message (MessageMetaAdder).
+func (m *Manager) AddToolCallMessageWithMeta(_ context.Context, msg spawnllm.Message, meta map[string]string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	return m.addMessage("add tool call message", msg) //nolint:contextcheck // archive writes go through memory.ArchiveStore, whose API takes no context
+	return m.addMessage("add tool call message", msg, meta) //nolint:contextcheck // archive writes go through memory.ArchiveStore, whose API takes no context
 }
 
 // AddToolResult records a tool result message.
@@ -375,7 +401,7 @@ func (m *Manager) AddToolResult(_ context.Context, msg spawnllm.Message) (int64,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	return m.addMessage("add tool result", msg) //nolint:contextcheck // archive writes go through memory.ArchiveStore, whose API takes no context
+	return m.addMessage("add tool result", msg, nil) //nolint:contextcheck // archive writes go through memory.ArchiveStore, whose API takes no context
 }
 
 // Assemble is the single per-dispatch entry point: eviction sweep, emergency

@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -110,7 +111,7 @@ func TestEngine_TurnSpan(t *testing.T) {
 		t.Fatalf("steps = %q, want %q", got, want)
 	}
 	started, ok := f.rec.all()[0].(hook.TurnStarted)
-	if !ok || started.Options != f.spec.options || started.Message.Text != "hello" {
+	if !ok || !reflect.DeepEqual(started.Options, f.spec.options) || started.Message.Text != "hello" {
 		t.Fatalf("TurnStarted = %+v", started)
 	}
 	if f.cm.stored[0].Role != "user" || f.cm.stored[1].Content != "done" {

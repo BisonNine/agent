@@ -61,6 +61,9 @@ func WithoutEvents() RunOption { return hook.WithoutEvents() }
 // AtDepth runs the turn at sub-agent depth n.
 func AtDepth(n int) RunOption { return hook.AtDepth(n) }
 
+// WithReplyMeta records meta with each assistant message the turn stores.
+func WithReplyMeta(meta map[string]string) RunOption { return hook.WithReplyMeta(meta) }
+
 // The events (package hook documents when each is emitted).
 type (
 	Event             = hook.Event

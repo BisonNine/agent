@@ -55,6 +55,16 @@ type SessionStore interface { //nolint:interfacebloat // the engine's public sto
 	Close() error
 }
 
+// MetaAdder is the optional SessionStore method that stores a message with
+// the host's metadata about it (memory.StoredMessage.Meta), which
+// GetHistoryWithSeqs returns with it. SQLiteStore and MemoryStore implement
+// it.
+type MetaAdder interface {
+	// AddFullMessageWithMeta is AddFullMessage storing meta with the
+	// message; a nil or empty meta stores none.
+	AddFullMessageWithMeta(sessionKey string, msg spawnllm.Message, meta map[string]string) (int64, error)
+}
+
 // CompactionCommit is what one compaction pass writes: the retained window,
 // the new current summary and its checkpoint when the pass produced one, and
 // the compaction counters. SQLiteStore.CommitCompaction writes all of it in

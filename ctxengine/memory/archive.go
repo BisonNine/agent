@@ -97,7 +97,8 @@ CREATE TABLE IF NOT EXISTS window (
     seq        INTEGER PRIMARY KEY,
     role       TEXT    NOT NULL,
     payload    TEXT    NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    meta       TEXT    NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS session_state (
     id                             INTEGER PRIMARY KEY CHECK (id = 1),
@@ -120,11 +121,15 @@ CREATE TABLE IF NOT EXISTS session_state (
 );
 `
 
-// addedColumns are the session_state columns added after the table was
-// first released, each with its definition: a writable open adds those a
-// file lacks (addMissingColumns).
-var addedColumns = []struct{ name, def string }{
-	{"billing_code", "TEXT NOT NULL DEFAULT ''"},
+// addedColumn is a column added to a table after the table was first
+// released, with its definition.
+type addedColumn struct{ table, name, def string }
+
+// addedColumns are the columns added since their tables were first released:
+// a writable open adds those a file lacks (addMissingColumns).
+var addedColumns = []addedColumn{
+	{"session_state", "billing_code", "TEXT NOT NULL DEFAULT ''"},
+	{"window", "meta", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // SummaryCheckpoint is one record of the legacy <base>.summaries.jsonl
@@ -526,8 +531,8 @@ func openArchive(path, key string, opts []OpenOption) (*ArchiveStore, error) {
 	return store, nil
 }
 
-// addMissingColumns adds to session_state each of addedColumns it lacks,
-// in one write transaction (db has a single connection).
+// addMissingColumns adds each of addedColumns its table lacks, in one write
+// transaction (db has a single connection).
 func addMissingColumns(db *sql.DB) (err error) {
 	if _, err = db.Exec("BEGIN IMMEDIATE"); err != nil {
 		return err
@@ -539,11 +544,11 @@ func addMissingColumns(db *sql.DB) (err error) {
 	}()
 	for _, c := range addedColumns {
 		var ok bool
-		if ok, err = hasStateColumn(db, c.name); err != nil {
+		if ok, err = hasColumn(db, c.table, c.name); err != nil {
 			return err
 		}
 		if !ok {
-			if _, err = db.Exec("ALTER TABLE session_state ADD COLUMN " + c.name + " " + c.def); err != nil {
+			if _, err = db.Exec("ALTER TABLE " + c.table + " ADD COLUMN " + c.name + " " + c.def); err != nil {
 				return err
 			}
 		}
