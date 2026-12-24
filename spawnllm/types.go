@@ -121,20 +121,6 @@ func ReasonText(r FailoverReason) string {
 	}
 }
 
-// CoolsDown reports whether a failure of this kind means the model is unusable
-// for a while (so callers should put it in cooldown rather than hammering it):
-// billing exhaustion, auth failure, rate limiting, or provider overload. Format,
-// context-limit, timeout, and unknown errors do not (they are per-request or
-// transient).
-func (r FailoverReason) CoolsDown() bool {
-	switch r {
-	case FailoverBilling, FailoverAuth, FailoverRateLimit, FailoverOverloaded, FailoverUnavailable:
-		return true
-	default:
-		return false
-	}
-}
-
 // FailoverError wraps an LLM provider error with classification metadata.
 // RetryAfter, when non-zero, is the server-supplied hint (parsed from the
 // Retry-After header) telling callers how long to wait before retrying.

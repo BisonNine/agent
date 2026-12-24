@@ -85,7 +85,8 @@ handles it as it does a chat provider's error.
   `POST {base}/images/generations` (OpenRouter: `{base}/images`) and
   `/images/edits` (multipart). Images are `GeneratedImage` values, as for chat
   image output: base64 decoded into `Data`, a URL returned as `URL` with
-  `Size` -1, never fetched.
+  `Size` -1, never fetched. OpenRouter's `usage.cost` and xAI's
+  `usage.cost_in_usd_ticks` are returned as `CostUSD`.
 
 ## Building and testing
 
