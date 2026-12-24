@@ -38,11 +38,11 @@ func statusFor(r spawnllm.FailoverReason) int {
 }
 
 func markFail(h *health, provider, model string, r spawnllm.FailoverReason) {
-	h.failure(model, provider, model, r, statusFor(r), 0)
+	h.failure(model, provider, model, r, statusFor(r), 0, false)
 }
 
 func remaining(h *health, provider, model string) time.Duration {
-	d, _ := h.parkedFor(provider, model)
+	d, _, _ := h.parkedFor(provider, model)
 	return d
 }
 
@@ -90,13 +90,13 @@ func TestHealthStatusesThatNeverCool(t *testing.T) {
 		status int
 	}{
 		{"413 context limit", spawnllm.FailoverContextLimit, 413},
-		{"no HTTP status", spawnllm.FailoverTimeout, 0},
+		{"no HTTP status, not the call's own timeout", spawnllm.FailoverTimeout, 0},
 		{"400 bad request", spawnllm.FailoverFormat, 400},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newTestHealth(modelspec.Cooldown{})
-			if _, parked := h.failure("m", "openai", "m", tc.reason, tc.status, 0); parked {
+			if _, parked := h.failure("m", "openai", "m", tc.reason, tc.status, 0, false); parked {
 				t.Error("reported parked")
 			}
 			if remaining(h, "openai", "m") != 0 {
@@ -111,13 +111,13 @@ func TestHealthStatusesThatNeverCool(t *testing.T) {
 
 func TestHealthRetryAfter(t *testing.T) {
 	h, _ := newTestHealth(modelspec.Cooldown{})
-	h.failure("m", "openai", "m", spawnllm.FailoverRateLimit, 429, 2*time.Minute)
+	h.failure("m", "openai", "m", spawnllm.FailoverRateLimit, 429, 2*time.Minute, false)
 	if got := remaining(h, "openai", "m"); got != 2*time.Minute {
 		t.Fatalf("cooldown = %v, want the 2m Retry-After", got)
 	}
 
 	h, f := newTestHealth(modelspec.Cooldown{})
-	h.failure("m", "openrouter", "scout", spawnllm.FailoverRateLimit, 429, 3*time.Second)
+	h.failure("m", "openrouter", "scout", spawnllm.FailoverRateLimit, 429, 3*time.Second, false)
 	f.Advance(2 * time.Second)
 	if remaining(h, "openrouter", "scout") == 0 {
 		t.Fatal("available 2s into a 3s Retry-After")
@@ -128,7 +128,7 @@ func TestHealthRetryAfter(t *testing.T) {
 	}
 
 	h, f = newTestHealth(modelspec.Cooldown{})
-	h.failure("m", "openrouter", "scout", spawnllm.FailoverRateLimit, 429, 24*time.Hour)
+	h.failure("m", "openrouter", "scout", spawnllm.FailoverRateLimit, 429, 24*time.Hour, false)
 	f.Advance(5*time.Minute + time.Second)
 	if remaining(h, "openrouter", "scout") != 0 {
 		t.Fatal("a 24h Retry-After was not capped at 5m")
@@ -178,6 +178,49 @@ func TestHealthPerModel(t *testing.T) {
 	}
 }
 
+func TestHealthOwnTimeoutCoolsAsServerError(t *testing.T) {
+	h, _ := newTestHealth(modelspec.Cooldown{})
+	for n, want := range []time.Duration{time.Minute, 3 * time.Minute, 5 * time.Minute, 10 * time.Minute} {
+		ev, parked := h.failure("m", "openai", "m", spawnllm.FailoverTimeout, 0, 0, true)
+		if !parked || ev.Cooldown != want || ev.Reason != spawnllm.FailoverTimeout {
+			t.Fatalf("timeout %d: parked %v for %v (%s), want %v", n+1, parked, ev.Cooldown, ev.Reason, want)
+		}
+		if _, _, timeout := h.parkedFor("openai", "m"); !timeout {
+			t.Fatalf("timeout %d: park not marked as a timeout's", n+1)
+		}
+	}
+	off, _ := newTestHealth(modelspec.Cooldown{ServerErrorMinutes: -1})
+	if _, parked := off.failure("m", "openai", "m", spawnllm.FailoverTimeout, 0, 0, true); parked {
+		t.Error("timeout parked with server_error cooldown off")
+	}
+}
+
+func TestHealthTimeoutParkIsTheLastFailures(t *testing.T) {
+	h, _ := newTestHealth(modelspec.Cooldown{})
+	h.failure("m", "openai", "m", spawnllm.FailoverRateLimit, 429, 0, false)
+	h.failure("m", "openai", "m", spawnllm.FailoverTimeout, 0, 0, true)
+	if _, r, timeout := h.parkedFor("openai", "m"); !timeout || r != spawnllm.FailoverTimeout {
+		t.Fatalf("after rate limit then timeout: reason %q, timeout park %v; want a timeout park", r, timeout)
+	}
+	if got := remaining(h, "openai", "m"); got != 3*time.Minute {
+		t.Fatalf("second failure in a row parks for %v, want 3m (one escalation count)", got)
+	}
+	h.failure("m", "openai", "m", spawnllm.FailoverRateLimit, 429, 0, false)
+	if _, _, timeout := h.parkedFor("openai", "m"); timeout {
+		t.Fatal("a rate limit after the timeout left a timeout park")
+	}
+	// A timeout that comes with an HTTP status is that status's park.
+	h.failure("m", "openai", "m", spawnllm.FailoverTimeout, 504, 0, true)
+	if _, _, timeout := h.parkedFor("openai", "m"); timeout {
+		t.Fatal("a 504 made a timeout park")
+	}
+	h.failure("m", "openai", "m", spawnllm.FailoverTimeout, 0, 0, true)
+	h.success("m", "openai", "m")
+	if d, _, timeout := h.parkedFor("openai", "m"); d != 0 || timeout {
+		t.Fatalf("after success: parked %v, timeout park %v", d, timeout)
+	}
+}
+
 func TestPolicyCategories(t *testing.T) {
 	p := newPolicy(modelspec.Cooldown{})
 	cases := map[int]time.Duration{
@@ -186,31 +229,37 @@ func TestPolicyCategories(t *testing.T) {
 		500: 10 * time.Minute, 503: 10 * time.Minute, 413: 0, 0: 0,
 	}
 	for status, want := range cases {
-		if got := p.category(status); got != want {
+		if got := p.category(status, false); got != want {
 			t.Errorf("category(%d) = %v, want %v", status, got, want)
 		}
 	}
+	if got := p.category(0, true); got != 10*time.Minute {
+		t.Errorf("category(0, own timeout) = %v, want the server-error 10m", got)
+	}
+	if got := p.category(413, true); got != 0 {
+		t.Errorf("category(413, own timeout) = %v, want 0", got)
+	}
 	custom := newPolicy(modelspec.Cooldown{RateLimitMinutes: 2, ServerErrorMinutes: -1})
-	if custom.category(429) != 2*time.Minute || custom.category(500) != 0 {
+	if custom.category(429, false) != 2*time.Minute || custom.category(500, false) != 0 {
 		t.Errorf("custom policy = %+v", custom)
 	}
 }
 
 func TestHealthLastReason(t *testing.T) {
 	h, _ := newTestHealth(modelspec.Cooldown{})
-	if _, r := h.parkedFor("or", "glm"); r != "" {
+	if _, r, _ := h.parkedFor("or", "glm"); r != "" {
 		t.Fatalf("reason of an unknown model = %q", r)
 	}
-	h.failure("glm", "or", "glm", spawnllm.FailoverBilling, 402, 0)
-	if _, r := h.parkedFor("or", "glm"); r != spawnllm.FailoverBilling {
+	h.failure("glm", "or", "glm", spawnllm.FailoverBilling, 402, 0, false)
+	if _, r, _ := h.parkedFor("or", "glm"); r != spawnllm.FailoverBilling {
 		t.Fatalf("reason = %q, want billing", r)
 	}
-	h.failure("glm", "or", "glm", spawnllm.FailoverOverloaded, 503, 0)
-	if _, r := h.parkedFor("or", "glm"); r != spawnllm.FailoverOverloaded {
+	h.failure("glm", "or", "glm", spawnllm.FailoverOverloaded, 503, 0, false)
+	if _, r, _ := h.parkedFor("or", "glm"); r != spawnllm.FailoverOverloaded {
 		t.Fatalf("reason = %q, want the most recent", r)
 	}
 	h.success("glm", "or", "glm")
-	if _, r := h.parkedFor("or", "glm"); r != "" {
+	if _, r, _ := h.parkedFor("or", "glm"); r != "" {
 		t.Fatalf("reason after success = %q", r)
 	}
 }
@@ -228,7 +277,7 @@ func TestHealthParkedEvent(t *testing.T) {
 	h, f := newTestHealth(modelspec.Cooldown{})
 	var events []Parked
 	for range 4 {
-		if ev, ok := h.failure("alice-gpt", "openai", "gpt-4", spawnllm.FailoverRateLimit, 429, 0); ok {
+		if ev, ok := h.failure("alice-gpt", "openai", "gpt-4", spawnllm.FailoverRateLimit, 429, 0, false); ok {
 			events = append(events, ev)
 		}
 		f.Advance(10 * time.Minute)

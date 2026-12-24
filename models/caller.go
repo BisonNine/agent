@@ -107,6 +107,7 @@ func (ch *Chain) complete(ctx context.Context, id accounting.Identity, req Compl
 	var lastErr error
 	lastModel := ""
 	excluded, cooling, disabled := 0, 0, 0
+	lastResort := ch.lastResort(func(c Candidate) bool { return slices.Contains(req.Exclude, c.Model) })
 	for i, c := range ch.cands {
 		if err := ctx.Err(); err != nil {
 			return CompleteReply{Model: lastModel}, err
@@ -116,13 +117,16 @@ func (ch *Chain) complete(ctx context.Context, id accounting.Identity, req Compl
 			continue
 		}
 		if a, skipped := ch.skip(i); skipped {
-			if a.Disabled {
-				disabled++
-			} else {
-				cooling++
+			if !lastResort || a.Disabled || !ch.timeoutParked(i) {
+				if a.Disabled {
+					disabled++
+				} else {
+					cooling++
+				}
+				passed(i, a)
+				continue
 			}
-			passed(i, a)
-			continue
+			ch.logLastResort(a)
 		}
 		start := ch.clock().Now()
 		resp, err := ch.chatOnce(ctx, id, c, Request{Messages: messages, Options: opts}, cfg)
@@ -134,7 +138,7 @@ func (ch *Chain) complete(ctx context.Context, id accounting.Identity, req Compl
 			}
 			v := cfg.verdict(err, c)
 			if v.Record {
-				ch.gen.health.failure(c.Name, c.Provider, c.Model, v.Reason, v.Status, v.RetryAfter)
+				ch.gen.health.failure(c.Name, c.Provider, c.Model, v.Reason, v.Status, v.RetryAfter, ownTimeout(err, v))
 			}
 			if !v.Next {
 				return CompleteReply{Model: lastModel}, err

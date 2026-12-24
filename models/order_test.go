@@ -45,7 +45,7 @@ func TestObserverOrderPerKey(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for range 500 {
-				h.failure("m", "p", "m", spawnllm.FailoverRateLimit, 429, 0)
+				h.failure("m", "p", "m", spawnllm.FailoverRateLimit, 429, 0, false)
 			}
 		})
 		wg.Go(func() {
@@ -73,7 +73,7 @@ func TestObserverOrderPerKey(t *testing.T) {
 	// The last event says what the health is: parked after a Parked,
 	// available after a Recovered.
 	if n := len(obs.evs); n > 0 {
-		parked, _ := h.parkedFor("p", "m")
+		parked, _, _ := h.parkedFor("p", "m")
 		if last := obs.evs[n-1]; (last == "P") != (parked > 0) {
 			t.Fatalf("last event %s, but parked for %v", last, parked)
 		}

@@ -299,7 +299,7 @@ func (ch *Chain) skip(i int) (Attempt, bool) {
 			Err: fmt.Errorf("%s/%s disabled", c.Provider, c.Model),
 		}, true
 	}
-	remaining, reason := ch.gen.health.parkedFor(c.Provider, c.Model)
+	remaining, reason, _ := ch.gen.health.parkedFor(c.Provider, c.Model)
 	if remaining <= 0 {
 		return Attempt{}, false
 	}
@@ -308,6 +308,55 @@ func (ch *Chain) skip(i int) (Attempt, bool) {
 		Reason: reason, Remaining: remaining,
 		Err: fmt.Errorf("%s/%s in cooldown (%s remaining)", c.Provider, c.Model, remaining.Round(time.Second)),
 	}, true
+}
+
+// timeoutParked reports whether the i-th model is parked by its own last
+// timeout (see healthEntry.timeoutPark).
+func (ch *Chain) timeoutParked(i int) bool {
+	c := ch.cands[i]
+	remaining, _, timeout := ch.gen.health.parkedFor(c.Provider, c.Model)
+	return remaining > 0 && timeout
+}
+
+// lastResort reports whether a call finds no model it may call, every one
+// excluded, disabled or parked, while at least one is parked by its own last
+// timeout. Those models are then called anyway, in chain order, so a chain
+// whose only usable model is slow keeps calling it rather than failing at
+// once; a model parked for any other reason is never a last resort.
+// excluded may be nil.
+func (ch *Chain) lastResort(excluded func(Candidate) bool) bool {
+	found := false
+	for i, c := range ch.cands {
+		if excluded != nil && excluded(c) {
+			continue
+		}
+		a, skipped := ch.skip(i)
+		if !skipped {
+			return false
+		}
+		if !a.Disabled && ch.timeoutParked(i) {
+			found = true
+		}
+	}
+	return found
+}
+
+// logLastResort logs that the skipped attempt a's model is called as a
+// last resort.
+func (ch *Chain) logLastResort(a Attempt) {
+	ch.gen.cfg.logger.With("component", component, "purpose", string(ch.purpose)).Warn(
+		"model in cooldown after a timeout; trying it because every model in the list is in cooldown",
+		"model", a.Name, "remaining", a.Remaining.Round(time.Second).String())
+}
+
+// ownTimeout reports whether err is the model call's own timeout with no
+// HTTP status: the idle limit of a streamed call (common.IdleTimeoutError)
+// or the total limit of a speech, transcription, image or CLI call, both of
+// which match context.DeadlineExceeded. It is asked only while the caller's
+// context is live: a call cut short by the caller's cancel or deadline
+// returns ctx.Err() before any failure is recorded.
+func ownTimeout(err error, v Verdict) bool {
+	return v.Status == 0 && errors.Is(err, context.DeadlineExceeded)
 }
 
 // disabled re-reads the switches of the i-th model, from the catalogue's
@@ -407,7 +456,8 @@ func (ch *Chain) Chat(ctx context.Context, id accounting.Identity, req Request, 
 // events with chat. It returns the model that succeeded and the attempts
 // passed over before it.
 //
-//   - Disabled and parked models are skipped.
+//   - Disabled and parked models are skipped; when no model can be called,
+//     those parked by their own timeout are called anyway (lastResort).
 //   - When ctx ends (cancelled or past its deadline) the call stops with
 //     ctx.Err(): no further model is called, nothing is recorded against a
 //     model, and no FellBack or Exhausted event is sent. A model's own
@@ -479,6 +529,7 @@ func (ch *Chain) walk(ctx context.Context, cfg *callConfig, fn func(context.Cont
 	attempts := make([]Attempt, 0, len(ch.cands))
 	var pending []Attempt // skips not yet announced
 	called := false
+	lastResort := ch.lastResort(nil)
 	notify := func(passed []Attempt, next Candidate) {
 		if cfg.notify != nil {
 			cfg.notify(passed, next.copied())
@@ -490,10 +541,13 @@ func (ch *Chain) walk(ctx context.Context, cfg *callConfig, fn func(context.Cont
 			return Candidate{}, attempts, err
 		}
 		if a, skipped := ch.skip(i); skipped {
-			called = called || !a.Disabled
-			attempts = append(attempts, a)
-			pending = append(pending, a)
-			continue
+			if !lastResort || a.Disabled || !ch.timeoutParked(i) {
+				called = called || !a.Disabled
+				attempts = append(attempts, a)
+				pending = append(pending, a)
+				continue
+			}
+			ch.logLastResort(a)
 		}
 		called = true
 		if len(pending) > 0 {
@@ -523,7 +577,7 @@ func (ch *Chain) walk(ctx context.Context, cfg *callConfig, fn func(context.Cont
 			if !v.Next {
 				attempts = append(attempts, Attempt{Name: c.Name, Provider: c.Provider, Model: c.Model, Err: failed(err, c, v), Reason: v.Reason, Duration: elapsed})
 				if v.Record {
-					ch.gen.health.failure(c.Name, c.Provider, c.Model, v.Reason, v.Status, v.RetryAfter)
+					ch.gen.health.failure(c.Name, c.Provider, c.Model, v.Reason, v.Status, v.RetryAfter, ownTimeout(err, v))
 				}
 				if v.Reason == "" {
 					return Candidate{}, attempts, fmt.Errorf("fallback: unclassified error from %s/%s: %w", c.Provider, c.Model, err)
@@ -543,7 +597,7 @@ func (ch *Chain) walk(ctx context.Context, cfg *callConfig, fn func(context.Cont
 			break
 		}
 		if v.Record {
-			ch.gen.health.failure(c.Name, c.Provider, c.Model, v.Reason, v.Status, v.RetryAfter)
+			ch.gen.health.failure(c.Name, c.Provider, c.Model, v.Reason, v.Status, v.RetryAfter, ownTimeout(err, v))
 		}
 		attempts = append(attempts, Attempt{Name: c.Name, Provider: c.Provider, Model: c.Model, Err: failed(err, c, v), Reason: v.Reason, Duration: elapsed})
 		if i == len(ch.cands)-1 {
