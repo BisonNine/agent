@@ -243,10 +243,24 @@ Health is kept per provider and wire model (`spawnllm.ModelKey`), so models
 that share both share it. A failure with an HTTP status takes the model out of
 rotation: 1, 3 and 5 minutes for the first three consecutive failures, then
 the category cooldown of `WithCooldown(modelspec.Cooldown)`; billing and auth
-failures (401, 402, 403) take the category cooldown at once. 413 and errors
-without a status never cool. A `Retry-After` replaces the computed cooldown,
-capped at 5 minutes. Failure counts reset after 24 hours without a failure and
-on an answer. Time is read from `WithClock`.
+failures (401, 402, 403) take the category cooldown at once. The model call's
+own timeout (a streamed call's idle limit, or the total limit of a speech,
+transcription, image or CLI call: an error matching
+`context.DeadlineExceeded` while the caller's context is still live) cools as
+a 5xx does, with the server-error category. 413 and other errors without a
+status never cool, and a call cut short by the caller's cancel or deadline
+records nothing. A `Retry-After` replaces the computed cooldown, capped at 5
+minutes. Failure counts reset after 24 hours without a failure and on an
+answer. Time is read from `WithClock`.
+
+A parked model is skipped while the chain has another model it may call. When
+it has none (every model excluded, disabled or parked), each model whose
+current park was set by its own timeout is called anyway, in chain order, and
+logged as a last resort; one parked for any other reason never is. So a chain
+whose only model is slow keeps calling it, while a chain with alternatives
+uses them first. Whether a park is a timeout's is decided by the failure that
+set it, the most recent one, whatever came before it in the escalation
+count.
 
 ## Events
 

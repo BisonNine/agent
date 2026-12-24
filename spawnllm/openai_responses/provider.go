@@ -711,6 +711,10 @@ type responseEnvelope struct {
 			CachedTokens     *int `json:"cached_tokens"`
 			CacheWriteTokens *int `json:"cache_write_tokens"`
 		} `json:"input_tokens_details"`
+		// CostInUSDTicks is xAI's charge for the request
+		// (common.USDTicksCost); kept raw so a malformed value does not fail
+		// the response.
+		CostInUSDTicks json.RawMessage `json:"cost_in_usd_ticks"`
 	} `json:"usage"`
 }
 
@@ -855,6 +859,7 @@ func parseResponse(raw []byte, model, searchTool string, log *slog.Logger) (*LLM
 		}
 		st.InputTokens = common.UncachedInputTokens(inputTokens, st.CacheReadTokens, st.CacheCreationTokens)
 		st.Reported.InputTokens = inputOK
+		st.CostUSD = common.USDTicksCost(u.CostInUSDTicks)
 	}
 	return out, nil
 }

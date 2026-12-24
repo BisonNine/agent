@@ -4,6 +4,44 @@ All notable changes to the Bison9 Agent SDK are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.15]
+
+### Added
+
+- `spawnllm/openai_compat` (chat completions, streamed and not) and
+  `spawnllm/openai_responses` (streamed `response.completed` and not) read
+  xAI's `usage.cost_in_usd_ticks` and report it as `DispatchStatus.CostUSD`
+  in US dollars (10,000,000,000 ticks to the dollar), so the call's
+  accounting record has a provided cost. A field that is absent, null, zero,
+  negative or not an integer leaves the cost unknown, as before. Read from
+  any host; on OpenRouter its `usage.cost` still wins when both are present.
+  `common.USDTicksCost` does the conversion.
+
+### Changed
+
+- `models`: a model call's own timeout with no HTTP status now puts the
+  model in cooldown, as a 5xx does: 1, 3 and 5 minutes for the first
+  failures in a row, then `modelspec.Cooldown.ServerErrorMinutes` (a negative
+  value turns it off for timeouts too). A timeout is the call's own when its
+  error matches `context.DeadlineExceeded` while the caller's context is
+  still live: a streamed call's idle limit (`common.IdleTimeoutError`), the
+  total limit of a speech, transcription, image or CLI call, or a connection
+  or response-header timeout of the HTTP transport. A call cut short by the
+  caller's cancel or deadline still records nothing, and other errors
+  without a status (a refused or reset connection, a timeout known only from
+  the error text) still never cool. This applies to the default verdict and to any
+  `WithClassify` verdict that records the failure. Before, these timeouts
+  never cooled.
+- `models`: when a call finds no model it may call (every one excluded,
+  disabled or parked), each model whose current park was set by its own
+  timeout is called anyway, in chain order, with a warning log line ("model
+  in cooldown after a timeout; trying it because every model in the list is
+  in cooldown"). A model parked for any other reason is still never called
+  while parked. A success clears the park; another timeout escalates it.
+  Applies to `Chat`, `Do` and `Complete`. `models.Health.TimedOut` (new
+  field) says a park is a timeout's, so a host that checks health before a
+  call can follow the same rule.
+
 ## [0.2.14]
 
 ### Added

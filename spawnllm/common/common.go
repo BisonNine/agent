@@ -177,6 +177,23 @@ func UncachedInputTokens(total, cacheRead, cacheWrite int) int {
 	return max(total-cacheRead-cacheWrite, 0)
 }
 
+// usdTicksPerDollar is xAI's unit for usage.cost_in_usd_ticks: 100,000,000
+// ticks to the US cent, so 10,000,000,000 to the dollar.
+const usdTicksPerDollar = 10_000_000_000
+
+// USDTicksCost returns the cost in US dollars of an xAI usage.cost_in_usd_ticks
+// value as the response holds it, or nil when there is none to use: the field
+// absent or null, zero, negative, or not an integer. Such values leave the
+// cost unknown, as a response without the field does.
+func USDTicksCost(raw json.RawMessage) *float64 {
+	ticks, err := strconv.ParseInt(string(bytes.TrimSpace(raw)), 10, 64)
+	if err != nil || ticks <= 0 {
+		return nil
+	}
+	cost := float64(ticks) / usdTicksPerDollar
+	return &cost
+}
+
 // ParseOption adjusts how ParseResponse (and the helpers that call it) reads a
 // chat completion response.
 type ParseOption func(*parseOptions)
@@ -276,6 +293,10 @@ func ParseResponse(body io.Reader, toolNames map[string]struct{}, opts ...ParseO
 			// Cost is OpenRouter's charge for the request, in credits (US
 			// dollars); nil when the response has none.
 			Cost *float64 `json:"cost"`
+			// CostInUSDTicks is xAI's charge for the request (see
+			// USDTicksCost); kept raw so a malformed value does not fail the
+			// response.
+			CostInUSDTicks json.RawMessage `json:"cost_in_usd_ticks"`
 		} `json:"usage"`
 	}
 
@@ -431,9 +452,13 @@ func ParseResponse(body io.Reader, toolNames map[string]struct{}, opts ...ParseO
 		status.InputTokens = UncachedInputTokens(promptTokens,
 			status.CacheReadTokens, status.CacheCreationTokens)
 		status.Reported.InputTokens = promptOK
+		// OpenRouter's usage.cost, where it is read, is what the request was
+		// charged, so it wins over cost_in_usd_ticks.
 		if o.usageCost && apiResponse.Usage.Cost != nil {
 			cost := *apiResponse.Usage.Cost
 			status.CostUSD = &cost
+		} else {
+			status.CostUSD = USDTicksCost(u.CostInUSDTicks)
 		}
 	}
 

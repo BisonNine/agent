@@ -51,11 +51,15 @@ func newPolicy(c modelspec.Cooldown) policy {
 	}
 }
 
-// category returns the settled cooldown for an HTTP status, or 0 when the
-// status never cools: 413 (fixed by compaction, not by waiting) and anything
-// that is not an HTTP error (e.g. a network error).
-func (p policy) category(status int) time.Duration {
+// category returns the settled cooldown for a failure with an HTTP status, or
+// 0 when it never cools: 413 (fixed by compaction, not by waiting) and a
+// failure that is not an HTTP error (e.g. a refused connection), unless it is
+// the model call's own timeout (timedOut: its idle or total limit, or a
+// connection that timed out), which cools as a 5xx does.
+func (p policy) category(status int, timedOut bool) time.Duration {
 	switch {
+	case status == 0 && timedOut:
+		return p.serverError
 	case status == 413:
 		return 0
 	case status == 401 || status == 402 || status == 403:
@@ -76,8 +80,8 @@ func (p policy) category(status int) time.Duration {
 // forFailure returns the cooldown of the n-th consecutive failure with the
 // given status. Billing and auth failures do not recover in minutes, so they
 // skip the escalation and take the category cooldown at once.
-func (p policy) forFailure(n, status int) time.Duration {
-	cat := p.category(status)
+func (p policy) forFailure(n, status int, timedOut bool) time.Duration {
+	cat := p.category(status, timedOut)
 	if cat == 0 {
 		return 0
 	}
@@ -101,6 +105,9 @@ type Health struct {
 	Since     time.Time // the last failure
 	Reason    spawnllm.FailoverReason
 	Failures  int // consecutive failures
+	// TimedOut: the park was set by the model call's own timeout, so a
+	// chain with no other model it may call calls this one anyway.
+	TimedOut bool
 }
 
 // healthEntry is one key's cooldown state.
@@ -110,6 +117,10 @@ type healthEntry struct {
 	until      time.Time
 	lastReason spawnllm.FailoverReason
 	last       time.Time
+	// timeoutPark: the failure that set the current park (until) was the
+	// model call's own timeout with no HTTP status. Earlier failures in the
+	// escalation count do not matter: the park is the last failure's.
+	timeoutPark bool
 }
 
 // health tracks cooldowns per spawnllm.ModelKey, so a rate limit on one model
@@ -135,15 +146,16 @@ func newHealth(c clock.Clock, p policy, book *parkedBook, obs Observer) *health 
 }
 
 // failure records a failure of key and, if it parked the model, sends the
-// Parked event (and returns it).
-func (h *health) failure(name, provider, model string, reason spawnllm.FailoverReason, status int, retryAfter time.Duration) (Parked, bool) {
+// Parked event (and returns it). timedOut says the failure was the model
+// call's own timeout (not the caller's context ending).
+func (h *health) failure(name, provider, model string, reason spawnllm.FailoverReason, status int, retryAfter time.Duration, timedOut bool) (Parked, bool) {
 	key := spawnllm.ModelKey(provider, model)
-	ev, ok := h.recordFailure(name, provider, model, key, reason, status, retryAfter)
+	ev, ok := h.recordFailure(name, provider, model, key, reason, status, retryAfter, timedOut)
 	h.parked.deliver(key)
 	return ev, ok
 }
 
-func (h *health) recordFailure(name, provider, model, key string, reason spawnllm.FailoverReason, status int, retryAfter time.Duration) (Parked, bool) {
+func (h *health) recordFailure(name, provider, model, key string, reason spawnllm.FailoverReason, status int, retryAfter time.Duration, timedOut bool) (Parked, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.clock.Now()
@@ -156,18 +168,19 @@ func (h *health) recordFailure(name, provider, model, key string, reason spawnll
 		e.failures = 0
 		e.byReason = make(map[spawnllm.FailoverReason]int)
 	}
-	if h.policy.category(status) == 0 {
+	if h.policy.category(status, timedOut) == 0 {
 		return Parked{}, false
 	}
 	e.failures++
 	e.byReason[reason]++
 	e.lastReason = reason
 	e.last = now
-	cooldown := h.policy.forFailure(e.failures, status)
+	cooldown := h.policy.forFailure(e.failures, status, timedOut)
 	if retryAfter > 0 {
 		cooldown = min(retryAfter, maxRetryAfterCooldown)
 	}
 	e.until = now.Add(cooldown)
+	e.timeoutPark = status == 0 && timedOut
 	ev := Parked{
 		Name: name, Provider: provider, Model: model, Key: key,
 		Reason: reason, Status: status, Failures: e.failures,
@@ -189,6 +202,7 @@ func (h *health) success(name, provider, model string) (Recovered, bool) {
 		e.byReason = make(map[spawnllm.FailoverReason]int)
 		e.until = time.Time{}
 		e.lastReason = ""
+		e.timeoutPark = false
 	}
 	now := h.clock.Now()
 	var ev Recovered
@@ -204,19 +218,21 @@ func (h *health) success(name, provider, model string) (Recovered, bool) {
 	return ev, ok
 }
 
-// parkedFor returns how long key stays parked (0 when available) and why.
-func (h *health) parkedFor(provider, model string) (time.Duration, spawnllm.FailoverReason) {
+// parkedFor returns how long key stays parked (0 when available), why, and
+// whether the park was set by the model call's own timeout (see
+// healthEntry.timeoutPark), which makes the model a last resort.
+func (h *health) parkedFor(provider, model string) (time.Duration, spawnllm.FailoverReason, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	e := h.entries[spawnllm.ModelKey(provider, model)]
 	if e == nil {
-		return 0, ""
+		return 0, "", false
 	}
 	now := h.clock.Now()
 	if e.until.IsZero() || !now.Before(e.until) {
-		return 0, ""
+		return 0, "", false
 	}
-	return e.until.Sub(now), e.reason()
+	return e.until.Sub(now), e.reason(), e.timeoutPark
 }
 
 func (e *healthEntry) reason() spawnllm.FailoverReason {
@@ -249,6 +265,7 @@ func (h *health) state(name, provider, model string) Health {
 		out.Available = false
 		out.Until = e.until
 		out.Reason = e.reason()
+		out.TimedOut = e.timeoutPark
 	}
 	return out
 }

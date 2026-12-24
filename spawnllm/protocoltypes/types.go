@@ -109,8 +109,11 @@ type DispatchStatus struct {
 	StopReason string `json:"stop_reason"`
 	// CostUSD is the request's cost as the provider reported it; nil when the
 	// provider returned no cost, which is not the same as a reported $0.00.
-	// Set by the Claude CLI (total_cost_usd) and by OpenAI-compatible requests
-	// to OpenRouter (usage.cost, in credits: US dollars).
+	// Set by the Claude CLI (total_cost_usd), by OpenAI-compatible requests
+	// to OpenRouter (usage.cost, in credits: US dollars), and by chat
+	// completions and Responses calls whose usage carries xAI's
+	// cost_in_usd_ticks (10^10 ticks to the dollar; OpenRouter's usage.cost
+	// wins when both are present).
 	CostUSD       *float64 `json:"cost_usd"`
 	DurationMs    int64    `json:"duration_ms"`
 	BytesSent     int64    `json:"bytes_sent"`
