@@ -208,6 +208,12 @@ func (s *SQLiteStore) AddMessage(sessionKey, role, content string) error {
 // can be given it. The message counts towards meaningful_count unless the
 // noise classifier finds it a duplicate of the previous one.
 func (s *SQLiteStore) AddFullMessage(sessionKey string, msg spawnllm.Message) (int64, error) {
+	return s.AddFullMessageWithMeta(sessionKey, msg, nil)
+}
+
+// AddFullMessageWithMeta is AddFullMessage storing meta with the message
+// (MetaAdder).
+func (s *SQLiteStore) AddFullMessageWithMeta(sessionKey string, msg spawnllm.Message, meta map[string]string) (int64, error) {
 	var seq int64
 	err := s.with(sessionKey, func(a *memory.ArchiveStore, h *sessionHandle, noise memory.NoiseKeyFunc) error {
 		// Determine if this message is noise (no new information). The
@@ -227,6 +233,7 @@ func (s *SQLiteStore) AddFullMessage(sessionKey string, msg spawnllm.Message) (i
 				seq = 1
 			}
 			stored = memory.NewStoredMessage(seq, msg)
+			stored.Meta = meta
 
 			now := time.Now()
 			if st.CreatedAt.IsZero() {
@@ -318,8 +325,8 @@ func (s *SQLiteStore) SetSummary(key, summary string) error {
 
 // SetHistory replaces the window. The new messages take fresh sequence
 // numbers after the current NextSeq so seqs stay monotonic across rewrites;
-// SetHistory takes []spawnllm.Message, so there is no prior CreatedAt to carry
-// over and each message is stamped now.
+// SetHistory takes []spawnllm.Message, so there is no prior CreatedAt or Meta
+// to carry over: each message is stamped now and has no metadata.
 func (s *SQLiteStore) SetHistory(key string, history []spawnllm.Message) error {
 	return s.update(key, func(tx *memory.StateTx) error {
 		st, err := state(tx, key)
@@ -348,7 +355,8 @@ func (s *SQLiteStore) SetHistory(key string, history []spawnllm.Message) error {
 
 // withStableSeqs prepares history for a seq-preserving window rewrite: a
 // message without a seq is minted one after the highest seen, and the
-// returned counter never goes below nextSeq, so seqs stay monotonic.
+// returned counter never goes below nextSeq, so seqs stay monotonic. Each
+// message keeps its Meta.
 func withStableSeqs(history []memory.StoredMessage, nextSeq int64) ([]memory.StoredMessage, int64) {
 	maxSeq := nextSeq
 	stored := make([]memory.StoredMessage, len(history))
@@ -361,6 +369,7 @@ func withStableSeqs(history []memory.StoredMessage, nextSeq int64) ([]memory.Sto
 			maxSeq = sm.Seq
 		}
 		stored[i] = memory.NewStoredMessageAt(sm.Seq, sm.Message, sm.CreatedAt)
+		stored[i].Meta = sm.Meta
 	}
 	return stored, maxSeq
 }

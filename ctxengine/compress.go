@@ -877,6 +877,9 @@ func collapseCronRun(stored []memory.StoredMessage, start int, noise NoiseKeyFun
 	anchor.Content = cronRunAnchor(key, count, firstSeq, lastSeq, reply)
 	anchor.ToolCalls = nil
 	anchor.ToolCallID = ""
+	// The anchor is the engine's text, not the first message: it carries
+	// none of that message's metadata.
+	anchor.Meta = nil
 	return anchor, i, true
 }
 

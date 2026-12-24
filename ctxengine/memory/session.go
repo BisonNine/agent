@@ -252,8 +252,18 @@ func (a *ArchiveStore) Window() ([]StoredMessage, error) {
 	}
 	defer done()
 
+	// A file an older version wrote has no meta column until a writable open
+	// adds it (addMissingColumns); a read-only open reads no metadata.
+	meta := "meta"
+	hasMeta, err := hasColumn(db, "window", "meta")
+	if err != nil {
+		return nil, err
+	}
+	if !hasMeta {
+		meta = "''"
+	}
 	rows, err := db.QueryContext(context.Background(),
-		`SELECT seq, payload, created_at FROM window ORDER BY seq`)
+		`SELECT seq, payload, created_at, `+meta+` FROM window ORDER BY seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -269,17 +279,22 @@ func (a *ArchiveStore) Window() ([]StoredMessage, error) {
 			seq       int64
 			payload   string
 			createdAt int64
+			metaJSON  string
 		)
-		if err := rows.Scan(&seq, &payload, &createdAt); err != nil {
+		if err := rows.Scan(&seq, &payload, &createdAt, &metaJSON); err != nil {
 			return nil, err
 		}
 		var msg spawnllm.Message
 		if err := json.Unmarshal([]byte(payload), &msg); err != nil {
 			return nil, err
 		}
+		m, err := decodeMeta(metaJSON)
+		if err != nil {
+			return nil, err
+		}
 		// A literal rather than NewStoredMessageAt: a legacy message migrated
 		// without a timestamp stays zero instead of being stamped on every read.
-		msgs = append(msgs, StoredMessage{Seq: seq, CreatedAt: fromUnixNano(createdAt), Message: msg})
+		msgs = append(msgs, StoredMessage{Seq: seq, CreatedAt: fromUnixNano(createdAt), Meta: m, Message: msg})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -314,7 +329,7 @@ func readState(q queryRower) (SessionState, error) {
 	// A file an older version wrote has no billing_code column until a writable
 	// open adds it (addMissingColumns); a read-only open reads it as "".
 	billingCode := "billing_code"
-	if ok, err := hasStateColumn(q, "billing_code"); err != nil {
+	if ok, err := hasColumn(q, "session_state", "billing_code"); err != nil {
 		return SessionState{}, err
 	} else if !ok {
 		billingCode = "''"
@@ -346,12 +361,11 @@ func readState(q queryRower) (SessionState, error) {
 	return st, nil
 }
 
-// hasStateColumn reports whether the session_state table has the column
-// name.
-func hasStateColumn(q queryRower, name string) (bool, error) {
+// hasColumn reports whether table has the column name.
+func hasColumn(q queryRower, table, name string) (bool, error) {
 	var n int
 	err := q.QueryRowContext(context.Background(),
-		`SELECT COUNT(*) FROM pragma_table_info('session_state') WHERE name = ?`, name).Scan(&n)
+		`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, name).Scan(&n)
 	return n > 0, err
 }
 
@@ -396,9 +410,13 @@ func insertWindow(ex execer, msg StoredMessage) error {
 	if err != nil {
 		return fmt.Errorf("memory: marshal message: %w", err)
 	}
+	meta, err := encodeMeta(msg.Meta)
+	if err != nil {
+		return err
+	}
 	_, err = ex.Exec(
-		`INSERT OR REPLACE INTO window (seq, role, payload, created_at) VALUES (?, ?, ?, ?)`,
-		msg.Seq, msg.Role, string(payload), unixNano(msg.CreatedAt),
+		`INSERT OR REPLACE INTO window (seq, role, payload, created_at, meta) VALUES (?, ?, ?, ?, ?)`,
+		msg.Seq, msg.Role, string(payload), unixNano(msg.CreatedAt), meta,
 	)
 	return err
 }

@@ -4,6 +4,41 @@ All notable changes to the Bison9 Agent SDK are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.14]
+
+### Added
+
+- Per-message metadata a host records about where a message came from (a
+  run id, a sender), stored with the message and never sent to a model:
+  - `memory.StoredMessage.Meta` (`map[string]string`, nil for none) is
+    returned by `GetHistoryWithSeqs` of both stores. It stays with the
+    message through truncation, compaction, eviction and every other
+    seq-preserving rewrite of the window. `SetHistory`, which takes plain
+    messages, stores none; the anchor of a collapsed run of scheduled-job
+    fires has none; the archive does not keep it.
+  - `session.MetaAdder` (`AddFullMessageWithMeta`), implemented by
+    `SQLiteStore` and `MemoryStore`, and part of the `sessiontest`
+    conformance suite.
+  - `ctxengine.MessageMetaAdder` (`AddUserMessageWithMeta`,
+    `AddAssistantMessageWithMeta`, `AddToolCallMessageWithMeta`),
+    implemented by `ctxengine.Manager`. Over a store that is not a
+    `session.MetaAdder` the message is stored without its metadata.
+  - `hook.Message.Meta` is stored with the turn's message (as a
+    `BeforeTurn` callback leaves it), and `hook.RunOptions.ReplyMeta`
+    (`hook.WithReplyMeta`, `agent.WithReplyMeta`) with each assistant
+    message the turn stores: its reply and the messages carrying its tool
+    calls. Tool results are stored without metadata.
+- The per-session database's `window` table gains a `meta` column. It is
+  added when an existing file is next opened writable; the messages already
+  there have no metadata. A file opened read-only before then reads as
+  having none.
+
+### Changed
+
+- `hook.Message` and `hook.RunOptions` (and so `agent.RunOptions`) now hold
+  a map, so they can no longer be compared with `==`. A host that compares
+  them must compare the fields it cares about, or use `reflect.DeepEqual`.
+
 ## [0.2.13]
 
 ### Added

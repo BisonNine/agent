@@ -8,6 +8,7 @@ package session
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -50,6 +51,7 @@ type memRow struct {
 	seq       int64
 	payload   []byte
 	createdAt time.Time
+	meta      map[string]string // a copy; nil when the message has none
 }
 
 // NewMemory returns an empty in-memory store. It has nothing to log and
@@ -85,9 +87,18 @@ func encodeRows(msgs []memory.StoredMessage) ([]memRow, error) {
 		if err != nil {
 			return nil, fmt.Errorf("session: marshal message: %w", err)
 		}
-		rows[i] = memRow{seq: m.Seq, payload: payload, createdAt: storedTime(m.CreatedAt)}
+		rows[i] = memRow{seq: m.Seq, payload: payload, createdAt: storedTime(m.CreatedAt), meta: cloneMeta(m.Meta)}
 	}
 	return rows, nil
+}
+
+// cloneMeta copies meta, as a round trip through the database does: nil for
+// none.
+func cloneMeta(meta map[string]string) map[string]string {
+	if len(meta) == 0 {
+		return nil
+	}
+	return maps.Clone(meta)
 }
 
 // replaceWindow makes rows the window, ordered by seq; of rows sharing a seq
@@ -117,6 +128,12 @@ func (s *MemoryStore) AddMessage(sessionKey, role, content string) error {
 // towards the meaningful count unless the noise classifier finds it a
 // duplicate of the previous one.
 func (s *MemoryStore) AddFullMessage(sessionKey string, msg spawnllm.Message) (int64, error) {
+	return s.AddFullMessageWithMeta(sessionKey, msg, nil)
+}
+
+// AddFullMessageWithMeta is AddFullMessage storing meta with the message
+// (MetaAdder).
+func (s *MemoryStore) AddFullMessageWithMeta(sessionKey string, msg spawnllm.Message, meta map[string]string) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ms := s.session(sessionKey)
@@ -126,6 +143,7 @@ func (s *MemoryStore) AddFullMessage(sessionKey string, msg spawnllm.Message) (i
 		seq = 1
 	}
 	stored := memory.NewStoredMessage(seq, msg)
+	stored.Meta = meta
 	rows, err := encodeRows([]memory.StoredMessage{stored})
 	if err != nil {
 		return 0, err
@@ -163,7 +181,7 @@ func (s *MemoryStore) GetHistoryWithSeqs(key string) []memory.StoredMessage {
 			// The payload is json.Marshal's output for this very type.
 			panic(fmt.Sprintf("session: stored message does not decode: %v", err))
 		}
-		out = append(out, memory.StoredMessage{Seq: r.seq, CreatedAt: r.createdAt, Message: msg})
+		out = append(out, memory.StoredMessage{Seq: r.seq, CreatedAt: r.createdAt, Meta: cloneMeta(r.meta), Message: msg})
 	}
 	return out
 }
@@ -185,7 +203,8 @@ func (s *MemoryStore) SetSummary(key, summary string) error {
 }
 
 // SetHistory replaces the window. The new messages take fresh sequence
-// numbers after the current counter and are stamped now, as SQLiteStore does.
+// numbers after the current counter, are stamped now and have no metadata,
+// as SQLiteStore does.
 func (s *MemoryStore) SetHistory(key string, history []spawnllm.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

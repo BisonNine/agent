@@ -90,6 +90,18 @@ type Assembly struct {
 // fresh one.
 func (a Assembly) Changed() bool { return len(a.Evictions) > 0 || a.Compacted }
 
+// MessageMetaAdder is the optional ContextManager capability of storing the
+// host's metadata about a message with it (memory.StoredMessage.Meta): each
+// method is its namesake without "WithMeta", storing meta too, and a nil or
+// empty meta stores none. Metadata is never part of a request a model is
+// sent. Manager implements it; over a store that is not a
+// session.MetaAdder it stores the message without its metadata.
+type MessageMetaAdder interface {
+	AddUserMessageWithMeta(ctx context.Context, msg spawnllm.Message, meta map[string]string) (int64, error)
+	AddAssistantMessageWithMeta(ctx context.Context, msg spawnllm.Message, meta map[string]string) (int64, error)
+	AddToolCallMessageWithMeta(ctx context.Context, msg spawnllm.Message, meta map[string]string) (int64, error)
+}
+
 // ContextManager owns the lifecycle of a session's conversational context:
 // storage, the archive, context assembly, compaction, and statistics.
 //

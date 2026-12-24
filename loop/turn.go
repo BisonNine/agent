@@ -475,12 +475,13 @@ func (e *engineTurn) begin(ctx context.Context, turn *hook.Turn) error {
 	}
 	if !turn.Options.AlreadyStored {
 		msg := spawnllm.Message{Role: "user", Content: turn.Message.Text, Media: turn.Message.Media, Source: turn.Message.Source, Type: turn.Message.Kind}
-		seq, err := e.spec.cm.AddUserMessage(ctx, msg)
+		seq, err := e.withMeta(e.spec.cm.AddUserMessage, ctxengine.MessageMetaAdder.AddUserMessageWithMeta, turn.Message.Meta)(ctx, msg)
 		if err != nil {
 			return &hook.SessionStoreError{What: "user message", Err: err}
 		}
 		stored := turn.Message
 		stored.Media = slices.Clone(stored.Media)
+		stored.Meta = maps.Clone(stored.Meta)
 		e.hooks.emit(ctx, hook.MessageStored{EventHeader: e.header(), Message: stored})
 		e.spec.mem.Observe(ctx, seq, msg.Role, msg.Content)
 	}
@@ -582,7 +583,7 @@ func (e *engineTurn) storeReply(ctx context.Context, tr *hook.TurnResult) {
 		return
 	}
 	msg := spawnllm.Message{Role: "assistant", Content: tr.Stored}
-	seq, err := e.spec.cm.AddAssistantMessage(ctx, msg)
+	seq, err := e.withMeta(e.spec.cm.AddAssistantMessage, ctxengine.MessageMetaAdder.AddAssistantMessageWithMeta, e.spec.options.ReplyMeta)(ctx, msg)
 	if err != nil {
 		tr.Err = &hook.SessionStoreError{What: "assistant reply", Err: err}
 		tr.SaveErr = tr.Err
@@ -1026,7 +1027,8 @@ func (e *engineTurn) runToolCalls(ctx context.Context, response *spawnllm.LLMRes
 	callMsg := e.assistantToolCallMessage(response, calls)
 	callMsg.Content = withImageNotes(callMsg.Content, e.pendingNotes)
 	e.pendingNotes = nil
-	if err := e.keep(ctx, e.spec.cm.AddToolCallMessage, callMsg, "tool call message"); err != nil {
+	addCall := e.withMeta(e.spec.cm.AddToolCallMessage, ctxengine.MessageMetaAdder.AddToolCallMessageWithMeta, e.spec.options.ReplyMeta)
+	if err := e.keep(ctx, addCall, callMsg, "tool call message"); err != nil {
 		return false, err
 	}
 	results := e.executeToolCalls(ctx, calls)
@@ -1104,6 +1106,24 @@ func (e *engineTurn) keep(
 	}
 	e.spec.mem.Observe(ctx, seq, msg.Role, msg.Content)
 	return nil
+}
+
+// addFunc stores a message in the session (a ContextManager's Add method).
+type addFunc = func(context.Context, spawnllm.Message) (int64, error)
+
+// addMetaMethod is a ctxengine.MessageMetaAdder method, as a method
+// expression.
+type addMetaMethod = func(ctxengine.MessageMetaAdder, context.Context, spawnllm.Message, map[string]string) (int64, error)
+
+// withMeta is add, or the context manager's addMeta storing meta with the
+// message when there is meta and the manager is a
+// ctxengine.MessageMetaAdder.
+func (e *engineTurn) withMeta(add addFunc, addMeta addMetaMethod, meta map[string]string) addFunc {
+	ma, ok := e.spec.cm.(ctxengine.MessageMetaAdder)
+	if !ok || len(meta) == 0 {
+		return add
+	}
+	return func(ctx context.Context, msg spawnllm.Message) (int64, error) { return addMeta(ma, ctx, msg, meta) }
 }
 
 // assistantToolCallMessage is the assistant message carrying a response's

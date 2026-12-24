@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -26,11 +27,12 @@ import (
 
 // Store is what the suite exercises: the SessionStore contract plus the
 // optional methods the ctxengine manager uses when a store has them
-// (ctxengine.CompactionStateStore, ctxengine.CompactionCommitter and the
-// seq-preserving window rewrite), and the noise and cache controls a host
-// calls.
+// (ctxengine.CompactionStateStore, ctxengine.CompactionCommitter, the
+// seq-preserving window rewrite and session.MetaAdder), and the noise and
+// cache controls a host calls.
 type Store interface {
 	session.SessionStore
+	session.MetaAdder
 	GetCompactionState(sessionKey string) (memory.CompactionState, error)
 	SetCompactionState(sessionKey string, state memory.CompactionState) error
 	SetHistoryWithSeqs(sessionKey string, history []memory.StoredMessage) error
@@ -50,6 +52,8 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"AddAndGetHistory", check.testAddAndGetHistory},
 		{"MessageRoundTrip", check.testMessageRoundTrip},
 		{"CallerMemoryNotShared", check.testCallerMemoryNotShared},
+		{"MetaRoundTrip", check.testMetaRoundTrip},
+		{"MetaSurvivesRewrites", check.testMetaSurvivesRewrites},
 		{"SeqMinting", check.testSeqMinting},
 		{"CreatedAtStamped", check.testCreatedAtStamped},
 		{"UnknownSession", check.testUnknownSession},
@@ -206,6 +210,86 @@ func (c check) testCallerMemoryNotShared() {
 	again := s.GetHistory("k")
 	if again[0].ToolCalls[0].ID != "tc1" || again[0].Media[0] != "m1" {
 		t.Errorf("stored message changed with the history read: %+v", again[0])
+	}
+}
+
+// testMetaRoundTrip checks that a message's metadata reads back with it,
+// unshared with the caller's map; that a message stored without metadata, or
+// with an empty map, has none; and that GetHistory, the model's view, is the
+// message alone.
+func (c check) testMetaRoundTrip() {
+	t, s := c.t, c.s
+	meta := map[string]string{"run": "r1", "sender": "Alice"}
+	seq, err := s.AddFullMessageWithMeta("m", user("hello"), meta)
+	noErr(t, err)
+	if seq != 1 {
+		t.Errorf("seq = %d, want 1", seq)
+	}
+	_, err = s.AddFullMessageWithMeta("m", user("empty"), map[string]string{})
+	noErr(t, err)
+	_, err = s.AddFullMessageWithMeta("m", user("nil"), nil)
+	noErr(t, err)
+	mustAdd(t, s, "m", user("plain"))
+	meta["run"] = "changed"
+
+	stored := s.GetHistoryWithSeqs("m")
+	if len(stored) != 4 {
+		t.Fatalf("got %d messages, want 4", len(stored))
+	}
+	if want := map[string]string{"run": "r1", "sender": "Alice"}; !reflect.DeepEqual(stored[0].Meta, want) {
+		t.Errorf("meta = %v, want %v", stored[0].Meta, want)
+	}
+	for _, sm := range stored[1:] {
+		if sm.Meta != nil {
+			t.Errorf("message %q has meta %v, want nil", sm.Content, sm.Meta)
+		}
+	}
+	if !reflect.DeepEqual(stored[0].Message, user("hello")) {
+		t.Errorf("message = %+v, want it as stored", stored[0].Message)
+	}
+	stored[0].Meta["run"] = "changed"
+	if got := s.GetHistoryWithSeqs("m")[0].Meta["run"]; got != "r1" {
+		t.Errorf("stored meta changed with the history read: run = %q", got)
+	}
+	if !reflect.DeepEqual(s.GetHistory("m")[0], user("hello")) {
+		t.Errorf("GetHistory = %+v", s.GetHistory("m")[0])
+	}
+}
+
+// testMetaSurvivesRewrites checks that each rewrite that keeps a message
+// keeps its metadata (truncation, the seq-preserving rewrite, a compaction
+// commit) and that SetHistory, which takes plain messages, stores none.
+func (c check) testMetaSurvivesRewrites() {
+	t, s := c.t, c.s
+	for i := range 4 {
+		_, err := s.AddFullMessageWithMeta("r", user(string(rune('a'+i))), map[string]string{"run": strconv.Itoa(i + 1)})
+		noErr(t, err)
+	}
+	runs := func() []string {
+		stored := s.GetHistoryWithSeqs("r")
+		out := make([]string, 0, len(stored))
+		for _, sm := range stored {
+			out = append(out, sm.Meta["run"])
+		}
+		return out
+	}
+
+	noErr(t, s.TruncateHistory("r", 3))
+	if got := runs(); !slices.Equal(got, []string{"2", "3", "4"}) {
+		t.Errorf("after TruncateHistory runs = %v", got)
+	}
+	noErr(t, s.SetHistoryWithSeqs("r", s.GetHistoryWithSeqs("r")[1:]))
+	if got := runs(); !slices.Equal(got, []string{"3", "4"}) {
+		t.Errorf("after SetHistoryWithSeqs runs = %v", got)
+	}
+	summary := "s"
+	noErr(t, s.CommitCompaction("r", session.CompactionCommit{History: s.GetHistoryWithSeqs("r")[1:], Summary: &summary}))
+	if got := runs(); !slices.Equal(got, []string{"4"}) {
+		t.Errorf("after CommitCompaction runs = %v", got)
+	}
+	noErr(t, s.SetHistory("r", s.GetHistory("r")))
+	if got := s.GetHistoryWithSeqs("r"); len(got) != 1 || got[0].Meta != nil {
+		t.Errorf("after SetHistory = %+v, want one message without meta", got)
 	}
 }
 

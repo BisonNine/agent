@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"testing"
 	"time"
 
@@ -255,12 +256,14 @@ func TestRunOptions(t *testing.T) {
 		agent.WithoutTurnID(),
 		agent.WithoutEvents(),
 		agent.AtDepth(2),
+		agent.WithReplyMeta(map[string]string{"run": "r1"}),
 	)
 	want := agent.RunOptions{
 		AlreadyStored: true, ResetSession: true, TurnBudget: time.Minute,
 		TurnID: "turn-1", NoTurnID: true, NoEvents: true, Depth: 2,
+		ReplyMeta: map[string]string{"run": "r1"},
 	}
-	if o != want {
+	if !reflect.DeepEqual(o, want) {
 		t.Fatalf("run options = %+v, want %+v", o, want)
 	}
 }

@@ -24,6 +24,9 @@ type Message struct {
 	// type, such as "callback" for a background result); empty for an
 	// ordinary message.
 	Kind string
+	// Meta is what the host records about the message, stored with it and
+	// never sent to a model (memory.StoredMessage.Meta); nil for none.
+	Meta map[string]string
 }
 
 // UserText is a message of text alone.
@@ -55,6 +58,10 @@ type RunOptions struct {
 	// result in memory while the turn runs. Run.Events then yields
 	// TurnFinished alone; OnEvent consumers still see every event.
 	NoEvents bool
+	// ReplyMeta is what the host records about the turn's reply: stored,
+	// never sent to a model, with each assistant message the turn stores
+	// (its reply, and the messages carrying its tool calls); nil for none.
+	ReplyMeta map[string]string
 }
 
 // RunOption sets one of the RunOptions.
@@ -81,6 +88,11 @@ func WithoutTurnID() RunOption { return func(o *RunOptions) { o.NoTurnID = true 
 // WithoutEvents runs the turn with a handle that keeps no events but
 // TurnFinished: for a host that only calls Wait.
 func WithoutEvents() RunOption { return func(o *RunOptions) { o.NoEvents = true } }
+
+// WithReplyMeta records meta with each assistant message the turn stores.
+func WithReplyMeta(meta map[string]string) RunOption {
+	return func(o *RunOptions) { o.ReplyMeta = meta }
+}
 
 // ApplyRunOptions returns the RunOptions opts set, in order. A nil option is
 // skipped.

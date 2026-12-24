@@ -123,7 +123,7 @@ func TestBillingCodeColumn_UpgradeFails(t *testing.T) {
 	saved := addedColumns
 	t.Cleanup(func() { addedColumns = saved })
 	// NOT NULL without a default cannot be added to a table with rows.
-	addedColumns = append(append([]struct{ name, def string }{}, saved...), struct{ name, def string }{"broken", "TEXT NOT NULL"})
+	addedColumns = append(append([]addedColumn{}, saved...), addedColumn{"session_state", "broken", "TEXT NOT NULL"})
 	if _, err := Open(path); !errors.Is(err, ErrArchiveUnavailable) {
 		t.Fatalf("Open = %v, want ErrArchiveUnavailable", err)
 	}
