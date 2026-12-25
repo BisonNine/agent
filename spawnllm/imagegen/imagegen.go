@@ -87,8 +87,9 @@ type Result struct {
 	Images []protocoltypes.GeneratedImage
 	// Usage is what the API reported it used; nil when it reported nothing.
 	Usage *protocoltypes.TaskUsage
-	// CostUSD is the cost the API reported (OpenRouter's usage.cost); nil
-	// when it reported none, which is not a cost of $0.00.
+	// CostUSD is the cost the API reported (OpenRouter's usage.cost, xAI's
+	// usage.cost_in_usd_ticks); nil when it reported none, which is not a
+	// cost of $0.00.
 	CostUSD *float64
 }
 

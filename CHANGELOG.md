@@ -4,6 +4,23 @@ All notable changes to the Bison9 Agent SDK are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.16]
+
+### Added
+
+- `spawnllm/imagegen`: `OpenAI.Generate` and `OpenAI.Edit` read xAI's
+  `usage.cost_in_usd_ticks` from `/images/generations` and `/images/edits`
+  and return it as `Result.CostUSD` in US dollars, so the call's accounting
+  record has a provided cost. As for chat calls, a field that is absent,
+  null, zero, negative or not an integer leaves the cost unknown, and on
+  OpenRouter its `usage.cost` wins when both are present.
+
+### Removed
+
+- `spawnllm.FailoverReason.CoolsDown()`. Nothing used it, and it no longer
+  matched the cooldown rule. Use `models` (its health tracking in
+  `models/health.go` decides which failures cool a model).
+
 ## [0.2.15]
 
 ### Added

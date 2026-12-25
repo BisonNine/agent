@@ -553,9 +553,6 @@ func TestClassifyError_UnavailableModel(t *testing.T) {
 			t.Errorf("%v: got %+v, want reason %q", err, got, FailoverUnavailable)
 		}
 	}
-	if !FailoverUnavailable.CoolsDown() {
-		t.Error("an unavailable model must cool down")
-	}
 	if ReasonText(FailoverUnavailable) != "model not available" {
 		t.Errorf("ReasonText = %q", ReasonText(FailoverUnavailable))
 	}
@@ -581,28 +578,24 @@ func TestClassifyError_StatusEdgeCases(t *testing.T) {
 	}
 }
 
-func TestFailoverReason_TextAndCooldown(t *testing.T) {
+func TestReasonText(t *testing.T) {
 	tests := []struct {
-		reason    FailoverReason
-		text      string
-		coolsDown bool
+		reason FailoverReason
+		text   string
 	}{
-		{FailoverBilling, "out of credits", true},
-		{FailoverAuth, "auth failed", true},
-		{FailoverRateLimit, "rate limited", true},
-		{FailoverTimeout, "timeout", false},
-		{FailoverOverloaded, "overloaded", true},
-		{FailoverContextLimit, "context too large", false},
-		{FailoverFormat, "bad response format", false},
-		{FailoverUnavailable, "model not available", true},
-		{FailoverUnknown, "error", false},
+		{FailoverBilling, "out of credits"},
+		{FailoverAuth, "auth failed"},
+		{FailoverRateLimit, "rate limited"},
+		{FailoverTimeout, "timeout"},
+		{FailoverOverloaded, "overloaded"},
+		{FailoverContextLimit, "context too large"},
+		{FailoverFormat, "bad response format"},
+		{FailoverUnavailable, "model not available"},
+		{FailoverUnknown, "error"},
 	}
 	for _, tt := range tests {
 		if got := ReasonText(tt.reason); got != tt.text {
 			t.Errorf("ReasonText(%q) = %q, want %q", tt.reason, got, tt.text)
-		}
-		if got := tt.reason.CoolsDown(); got != tt.coolsDown {
-			t.Errorf("%q.CoolsDown() = %v, want %v", tt.reason, got, tt.coolsDown)
 		}
 	}
 }

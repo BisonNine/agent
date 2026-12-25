@@ -42,7 +42,8 @@ var ErrNoImages = errors.New("response contains no images")
 //     {model, prompt, n?, size?, quality?}. On OpenRouter (an openrouter.ai
 //     base URL) the same body goes to POST {base}/images, its image endpoint
 //     (https://openrouter.ai/docs/api/api-reference/images/generate-an-image),
-//     whose usage.cost is returned as CostUSD.
+//     whose usage.cost is returned as CostUSD. Elsewhere (xAI) a
+//     usage.cost_in_usd_ticks is returned as CostUSD, as it is for Edit.
 //   - Edit: POST {base}/images/edits, multipart model, prompt, the input
 //     images, mask, n, size and quality. /images/edits is not available on
 //     OpenRouter.
@@ -202,9 +203,11 @@ func writeImage(w *multipart.Writer, field string, img InputImage) error {
 }
 
 // imagesResponse is the images response of OpenAI ({created, data: [{b64_json
-// | url, revised_prompt}], usage {input_tokens, output_tokens, total_tokens}})
-// and of OpenRouter ({created, data: [{b64_json, media_type}], usage
-// {prompt_tokens, completion_tokens, total_tokens, cost}}).
+// | url, revised_prompt}], usage {input_tokens, output_tokens, total_tokens}}),
+// of OpenRouter ({created, data: [{b64_json, media_type}], usage
+// {prompt_tokens, completion_tokens, total_tokens, cost}}) and of xAI
+// (OpenAI's, with usage.cost_in_usd_ticks;
+// https://docs.grok.com/developers/rest-api-reference/inference/images).
 type imagesResponse struct {
 	Data []struct {
 		B64JSON   string `json:"b64_json"`
@@ -220,6 +223,10 @@ type imagesResponse struct {
 		CompletionTokens *int     `json:"completion_tokens"`
 		TotalTokens      int      `json:"total_tokens"`
 		Cost             *float64 `json:"cost"`
+		// CostInUSDTicks is xAI's charge for the request
+		// (common.USDTicksCost); kept raw so a malformed value does not fail
+		// the response.
+		CostInUSDTicks json.RawMessage `json:"cost_in_usd_ticks"`
 	} `json:"usage"`
 }
 
@@ -266,8 +273,12 @@ func (c *OpenAI) send(httpReq *http.Request, model string) (*Result, error) {
 				OutputTokens: outOK || completionOK,
 			},
 		}
-		if c.openRouter {
+		// OpenRouter's usage.cost, where it is read, is what the request was
+		// charged, so it wins over cost_in_usd_ticks.
+		if c.openRouter && u.Cost != nil {
 			out.CostUSD = u.Cost
+		} else {
+			out.CostUSD = common.USDTicksCost(u.CostInUSDTicks)
 		}
 	}
 	return out, nil
