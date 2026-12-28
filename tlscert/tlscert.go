@@ -14,8 +14,9 @@
 // over a pair in Dir unless its certificate carries the package's mark (see
 // Mark): any other pair there is the operator's, as is a symlink there.
 //
-// A Dir belongs to one process. Loads in one process are serialised per Dir;
-// two processes sharing a Dir is unsupported.
+// A Dir belongs to one process. Every Load, Reload and Regenerate of a pair
+// in Dir is serialised per Dir within the process; two processes sharing a
+// Dir is unsupported.
 package tlscert
 
 import (
@@ -118,8 +119,8 @@ type Options struct {
 	// Names are extra DNS names or IP addresses for a generated certificate.
 	Names []string
 
-	// Modes of Dir, when this package creates it, and of a generated pair;
-	// zero fields mean 0700 and 0600. Modes are set exactly, whatever the
+	// Modes of Dir and its missing parents, when this package creates them,
+	// and of a generated pair; zero fields mean 0700 and 0600. Modes are set exactly, whatever the
 	// umask, except that the private key never gets the "other" bits: it
 	// takes File &^ 0o007, so it may be group-readable (0640, say) but is
 	// never world-readable.
@@ -287,8 +288,8 @@ func lockKey(dir string) (string, error) {
 
 func (c *Certificate) now() time.Time { return clock.Or(c.opts.Clock).Now() }
 
-// dirLocks holds a *sync.Mutex per resolved Dir, serialising the checks and
-// writes of every Certificate in the process that keeps a pair there.
+// dirLocks holds a *sync.Mutex per resolved Dir, serialising the reads,
+// checks and writes of every Certificate in the process with a pair there.
 var (
 	dirLocksMu sync.Mutex
 	dirLocks   = map[string]*sync.Mutex{}
@@ -314,10 +315,12 @@ func (c *Certificate) keeps() bool {
 // load reads the pair, generating it when the options allow and the pair in
 // Dir is missing or is a marked one that needs replacing.
 func (c *Certificate) load(now time.Time) (*loaded, error) {
+	if c.source == SourceDir {
+		defer c.lockDir()()
+	}
 	if !c.keeps() {
 		return c.read(c.source, now)
 	}
-	defer c.lockDir()()
 	l, reason, err := c.checkDir(now)
 	if err != nil || reason == "" {
 		return l, err
@@ -567,6 +570,9 @@ func (c *Certificate) Reload() (bool, error) {
 		}
 		c.cur.Store(l)
 		return true, nil
+	}
+	if c.source == SourceDir {
+		defer c.lockDir()()
 	}
 	if state, err := c.stat(); err == nil && state.equal(prev.state) {
 		return false, nil

@@ -1354,3 +1354,53 @@ func TestNamesMustBeFileNames(t *testing.T) {
 		}
 	}
 }
+
+// A RequireFiles Load or Reload on a Dir whose pair another Certificate is
+// regenerating waits for both files: run between the certificate's rename
+// and the key's, it would read a certificate that does not match its key.
+func TestRequireFilesWaitsForRegenerate(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	for _, reload := range []bool{false, true} {
+		name := "Load"
+		if reload {
+			name = "Reload"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			kept := mustLoad(t, Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)})
+			reader := mustLoad(t, Options{Dir: dir, Missing: RequireFiles, Clock: clock.NewFake(t0)})
+			var readErr error
+			done := make(chan struct{})
+			calls := 0
+			stubRename(t, func(oldpath, newpath string) error {
+				if err := os.Rename(oldpath, newpath); err != nil {
+					return err
+				}
+				calls++
+				if calls != 1 {
+					return nil
+				}
+				go func() {
+					defer close(done)
+					if reload {
+						_, readErr = reader.Reload()
+					} else {
+						_, readErr = Load(Options{Dir: dir, Missing: RequireFiles, Clock: clock.NewFake(t0)})
+					}
+				}()
+				select {
+				case <-done:
+				case <-time.After(200 * time.Millisecond):
+				}
+				return nil
+			})
+			if err := kept.Regenerate(); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			if readErr != nil {
+				t.Fatalf("%s during Regenerate: %v", name, readErr)
+			}
+		})
+	}
+}

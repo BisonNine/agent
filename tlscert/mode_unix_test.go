@@ -168,3 +168,23 @@ func TestKeyNeverWorldReadable(t *testing.T) {
 	checkMode(t, filepath.Join(dir, DefaultCertName), 0o644)
 	checkMode(t, filepath.Join(dir, DefaultKeyName), 0o640)
 }
+
+// Missing parents of Dir are created with Modes.Dir exactly, whatever the
+// umask; an existing ancestor is left as it is.
+func TestMissingParentsGetDirMode(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	old := syscall.Umask(0o077)
+	defer syscall.Umask(old)
+	base := t.TempDir()
+	if err := os.Chmod(base, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "app", "tls")
+	if _, err := Load(Options{Dir: dir, Missing: SelfSignedIfMissing, Modes: fsmode.Modes{Dir: 0o750, File: 0o640}, Clock: clock.NewFake(t0)}); err != nil {
+		t.Fatal(err)
+	}
+	checkMode(t, base, 0o711)
+	checkMode(t, filepath.Join(base, "app"), 0o750)
+	checkMode(t, dir, 0o750)
+	checkMode(t, filepath.Join(dir, DefaultKeyName), 0o640)
+}

@@ -182,8 +182,8 @@ func newSelfSigned(names []string, now time.Time) (certPEM, keyPEM []byte, err e
 	return certPEM, keyPEM, nil
 }
 
-// ensureDir creates dir with mode, exactly, when it does not exist. An
-// existing directory is left as it is.
+// ensureDir creates dir, and any missing parents, each with mode exactly,
+// when it does not exist. Existing directories are left as they are.
 func ensureDir(dir string, mode fs.FileMode) error {
 	fi, err := os.Stat(dir)
 	if err == nil {
@@ -195,11 +195,25 @@ func ensureDir(dir string, mode fs.FileMode) error {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("tlscert: %w", err)
 	}
+	var missing []string
+	for p := dir; ; p = filepath.Dir(p) {
+		if _, err := os.Stat(p); err == nil {
+			break
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("tlscert: %w", err)
+		}
+		missing = append(missing, p)
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
 	if err := os.MkdirAll(dir, mode); err != nil {
 		return fmt.Errorf("tlscert: %w", err)
 	}
-	if err := os.Chmod(dir, mode); err != nil {
-		return fmt.Errorf("tlscert: %w", err)
+	for _, p := range missing {
+		if err := os.Chmod(p, mode); err != nil {
+			return fmt.Errorf("tlscert: %w", err)
+		}
 	}
 	return nil
 }

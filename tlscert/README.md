@@ -45,9 +45,10 @@ match, and the certificate must be valid now (`ErrExpired`, `ErrNotYet`).
   `ErrNotGenerated`), and `Load` fails only when it is invalid. A symlink
   whose target is missing is an error, never a missing pair.
 - A `Dir` belongs to one process. Within it, every `Load`, `Reload` and
-  `Regenerate` on the same `Dir` (with symlinks in its path resolved) is
-  serialised, so concurrent callers agree on one pair. Two processes
-  sharing a `Dir` is unsupported.
+  `Regenerate` of a pair in the same `Dir` (with symlinks in its path
+  resolved), with `RequireFiles` or `SelfSignedIfMissing`, is serialised, so
+  concurrent callers agree on one pair and never read one half-written.
+  Two processes sharing a `Dir` is unsupported.
 
 ## The mark
 
@@ -73,8 +74,9 @@ interface addresses other than loopback and link-local, `Options.Names`,
 then `localhost`, `127.0.0.1` and `::1`; the common name is the first DNS
 name and the organization is `Mark`.
 
-`Dir`, when the package creates it, and both files are given `Options.Modes`
-exactly, whatever the umask (0700 and 0600 by default), except that the key
+`Dir` and any missing parents, when the package creates them, and both
+files are given `Options.Modes` exactly, whatever the umask (0700 and 0600
+by default); a directory that already exists is left as it is. The key
 never gets the "other" bits: it takes `Modes.File &^ 0o007`, so `File: 0o644`
 gives a 0644 certificate and a 0640 key. The key keeps the group bits, so it
 may be group-readable (`root:canban` 0640, say), but it is never
