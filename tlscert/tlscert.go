@@ -53,7 +53,7 @@ type Source string
 const (
 	SourceFile      Source = "file"      // Options.CertFile and KeyFile
 	SourceEnv       Source = "env"       // the variables Options.EnvCert and EnvKey name
-	SourceDir       Source = "dir"       // a pair in Options.Dir without this package's mark
+	SourceDir       Source = "dir"       // a pair in Options.Dir this package does not keep (RequireFiles, no mark, or a symlink)
 	SourceGenerated Source = "generated" // a marked self-signed pair in Options.Dir, kept by this package
 )
 

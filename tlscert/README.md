@@ -89,7 +89,7 @@ key, and the next `Load` or `Reload` regenerates the pair.
   with `GetCertificate` serving the current pair. It is the caller's to
   tighten.
 - `Info()` describes the pair being served: its `Source` (`file`, `env`,
-  `dir` or `generated`), names, validity, SHA-256 `Fingerprint`, and whether
+  `dir` for a pair in `Dir` the package does not keep, or `generated`), names, validity, SHA-256 `Fingerprint`, and whether
   it was `Generated` and why (`Reason`).
 - `Reload()` reloads the files when their size, modification time or
   symlink target changed; a pair that fails to load leaves the old one
@@ -100,8 +100,11 @@ key, and the next `Load` or `Reload` regenerates the pair.
   and `Regenerate` also take; serving is never blocked. Watching, polling
   and expiry alerts are the caller's: call `Reload` on your own ticker and
   read `Info().NotAfter`.
-- `Regenerate()` forces a new self-signed pair (`ErrNotGenerated` unless the
-  pair is a generated one and the certificate on disk carries the mark).
+- `Regenerate()` forces a new self-signed pair. It returns `ErrNotGenerated`
+  unless the pair being served is a generated one. The files on disk are
+  then checked as before any write: a symlinked or unmarked certificate
+  gives `ErrNotGenerated`, an absent pair is regenerated, and any other
+  problem returns its own error.
 - `SetNames(names)` replaces `Options.Names` for the next regeneration.
 - `Inspect(path)` describes the first certificate in a PEM file, without a
   key.
