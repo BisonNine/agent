@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -58,6 +59,12 @@ func parseFirstCert(data []byte) (*x509.Certificate, error) {
 func isSelfSigned(cert *x509.Certificate) bool {
 	return bytes.Equal(cert.RawIssuer, cert.RawSubject) &&
 		cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) == nil
+}
+
+// isMarked reports whether this package generated cert: it is self-signed
+// and its Subject Organization is Mark.
+func isMarked(cert *x509.Certificate) bool {
+	return slices.Equal(cert.Subject.Organization, []string{Mark}) && isSelfSigned(cert)
 }
 
 func describe(cert *x509.Certificate) Info {

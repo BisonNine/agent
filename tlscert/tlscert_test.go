@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -117,6 +118,50 @@ func writeCASigned(t *testing.T, certPath, keyPath string, notBefore, notAfter t
 	}
 	writeFile(t, certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 	writeFile(t, keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+}
+
+// writeOperatorSelfSigned writes a self-signed pair without the package's
+// mark, as `openssl req -x509` would.
+func writeOperatorSelfSigned(t *testing.T, certPath, keyPath string, notBefore, notAfter time.Time, names ...string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(7),
+		Subject:               pkix.Name{CommonName: names[0], Organization: []string{"Example Operations"}},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		DNSNames:              names,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	writeFile(t, keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+}
+
+// dirEntries lists the names in dir, to catch stray temporary files.
+func dirEntries(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	return names
 }
 
 func readBoth(t *testing.T, dir string) []byte {
@@ -260,14 +305,14 @@ func TestGenerateSelfSigned(t *testing.T) {
 	if !slices.Equal(info.DNSNames, wantDNS) || !slices.Equal(info.IPAddresses, wantIPs) {
 		t.Errorf("names = %v %v, want %v %v", info.DNSNames, info.IPAddresses, wantDNS, wantIPs)
 	}
-	if info.Subject != "CN=alice" {
+	if info.Subject != "CN=alice,O="+Mark {
 		t.Errorf("subject = %q", info.Subject)
 	}
 	if !info.NotBefore.Equal(t0.Add(-5*time.Minute)) || !info.NotAfter.Equal(t0.AddDate(10, 0, 0)) {
 		t.Errorf("validity = %s to %s, want ten years from %s", info.NotBefore, info.NotAfter, t0)
 	}
-	leaf := c.TLSConfig().Certificates
-	if leaf != nil {
+	certs := c.TLSConfig().Certificates
+	if certs != nil {
 		t.Error("TLSConfig sets Certificates; want GetCertificate only")
 	}
 	pair, err := c.TLSConfig().GetCertificate(nil)
@@ -372,17 +417,15 @@ func TestOperatorPairInDirNeverReplaced(t *testing.T) {
 			t.Error("certificate was rewritten")
 		}
 	})
-	t.Run("operator key beside a self-signed certificate", func(t *testing.T) {
-		// An operator part way through replacing a generated pair: the new
-		// key is in place, the old certificate not yet replaced. Neither
-		// file is touched, even when the certificate is expiring.
-		for name, notBefore := range map[string]time.Time{"valid": t0, "expiring": t0.AddDate(-10, 0, 1)} {
+	t.Run("operator key beside an operator self-signed certificate", func(t *testing.T) {
+		// Neither file is touched, even when the certificate is expiring.
+		for name, notAfter := range map[string]time.Time{"valid": t0.AddDate(1, 0, 0), "expiring": t0.Add(24 * time.Hour)} {
 			dir := t.TempDir()
 			cert, key := pairIn(dir)
-			writeSelfSigned(t, cert, key, []string{"alice", "localhost", "127.0.0.1", "::1", "not-covered.example"}, notBefore)
+			writeOperatorSelfSigned(t, cert, key, t0.Add(-time.Hour), notAfter, "op.example")
 			other := t.TempDir()
 			otherCert, otherKey := pairIn(other)
-			writeCASigned(t, otherCert, otherKey, t0.Add(-time.Hour), t0.AddDate(1, 0, 0), "op.example")
+			writeOperatorSelfSigned(t, otherCert, otherKey, t0.Add(-time.Hour), notAfter, "op.example")
 			data, err := os.ReadFile(otherKey)
 			if err != nil {
 				t.Fatal(err)
@@ -408,6 +451,133 @@ func TestOperatorPairInDirNeverReplaced(t *testing.T) {
 			t.Error("key was rewritten")
 		}
 	})
+}
+
+// The expected names for host "alice" with no interfaces and no CNAME.
+var aliceNames = []string{"alice", "localhost", "127.0.0.1", "::1"}
+
+func TestOperatorSelfSignedPairNeverWritten(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	for _, tc := range []struct {
+		name                string
+		notBefore, notAfter time.Time
+		names               []string
+		wantErr             error // nil: loaded as the operator's pair
+	}{
+		{"valid", t0.Add(-time.Hour), t0.AddDate(1, 0, 0), aliceNames, nil},
+		{"expiring", t0.Add(-time.Hour), t0.Add(24 * time.Hour), aliceNames, nil},
+		{"expired", t0.AddDate(-1, 0, 0), t0.Add(-time.Hour), aliceNames, ErrExpired},
+		{"not yet valid", t0.Add(time.Hour), t0.AddDate(1, 0, 0), aliceNames, ErrNotYet},
+		{"names do not match", t0.Add(-time.Hour), t0.AddDate(1, 0, 0), []string{"canban.example"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clk := clock.NewFake(t0)
+			dir := t.TempDir()
+			writeOperatorSelfSigned(t, filepath.Join(dir, DefaultCertName), filepath.Join(dir, DefaultKeyName), tc.notBefore, tc.notAfter, tc.names...)
+			before := readBoth(t, dir)
+			opts := Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clk}
+			c, err := Load(opts)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Errorf("err = %v, want %v", err, tc.wantErr)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info := c.Info(); info.Source != SourceDir || info.Generated || !info.SelfSigned {
+					t.Errorf("info = %+v", info)
+				}
+				if changed, err := c.Reload(); changed || err != nil {
+					t.Errorf("Reload = %v, %v", changed, err)
+				}
+				if err := c.Regenerate(); !errors.Is(err, ErrNotGenerated) {
+					t.Errorf("Regenerate err = %v, want ErrNotGenerated", err)
+				}
+				clk.Set(tc.notAfter.Add(-time.Hour))
+				if _, err := c.Reload(); err != nil {
+					t.Errorf("Reload near expiry: %v", err)
+				}
+				clk.Set(tc.notAfter.Add(time.Hour))
+				if _, err := c.Reload(); !errors.Is(err, ErrExpired) {
+					t.Errorf("Reload after expiry err = %v, want ErrExpired", err)
+				}
+			}
+			if !bytes.Equal(before, readBoth(t, dir)) {
+				t.Error("the operator's self-signed pair was rewritten")
+			}
+			if got := dirEntries(t, dir); !slices.Equal(got, []string{DefaultCertName, DefaultKeyName}) {
+				t.Errorf("Dir holds %v", got)
+			}
+		})
+	}
+}
+
+func TestMarkedPairRenewed(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	for _, tc := range []struct {
+		name       string
+		notBefore  time.Time
+		names      []string
+		wantReason string
+	}{
+		{"expiring", t0.AddDate(-10, 0, 1), aliceNames, "expiring"},
+		{"expired", t0.AddDate(-11, 0, 0), aliceNames, "expiring"},
+		{"not yet valid", t0.Add(time.Hour), aliceNames, "unloadable: "},
+		{"names do not match", t0, []string{"canban.example"}, "names changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeSelfSigned(t, filepath.Join(dir, DefaultCertName), filepath.Join(dir, DefaultKeyName), tc.names, tc.notBefore)
+			before := readBoth(t, dir)
+			info := mustLoad(t, Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)}).Info()
+			if !info.Generated || info.Source != SourceGenerated || !strings.HasPrefix(info.Reason, tc.wantReason) {
+				t.Errorf("info = %+v, want reason %q", info, tc.wantReason)
+			}
+			if bytes.Equal(before, readBoth(t, dir)) {
+				t.Error("the marked pair was not renewed")
+			}
+		})
+	}
+}
+
+// A generated pair whose key was not written (the old failure: a new
+// certificate beside the previous key, which matches neither) is regenerated.
+func TestMarkedPairWithBadKeyRecovers(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	for name, key := range map[string]func(t *testing.T) []byte{
+		"previous generated key": func(t *testing.T) []byte {
+			t.Helper()
+			old := t.TempDir()
+			writeSelfSigned(t, filepath.Join(old, DefaultCertName), filepath.Join(old, DefaultKeyName), aliceNames, t0)
+			data, err := os.ReadFile(filepath.Join(old, DefaultKeyName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return data
+		},
+		"unparseable key": func(*testing.T) []byte { return []byte("not a key") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			certPath, keyPath := filepath.Join(dir, DefaultCertName), filepath.Join(dir, DefaultKeyName)
+			writeSelfSigned(t, certPath, keyPath, aliceNames, t0)
+			writeFile(t, keyPath, key(t))
+			c, err := Load(Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)})
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if info := c.Info(); !info.Generated || !strings.HasPrefix(info.Reason, "unloadable: ") {
+				t.Errorf("info = %+v", info)
+			}
+			if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
+				t.Errorf("the pair on disk does not load: %v", err)
+			}
+			if got := dirEntries(t, dir); !slices.Equal(got, []string{DefaultCertName, DefaultKeyName}) {
+				t.Errorf("Dir holds %v", got)
+			}
+		})
+	}
 }
 
 func TestRegenerateExpiringAndChanged(t *testing.T) {

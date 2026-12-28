@@ -23,16 +23,32 @@ match, and the certificate must be valid now (`ErrExpired`, `ErrNotYet`).
   (`ErrMissing`). The package never writes to a path the operator named.
 - For the pair in `Dir`, `Missing` decides: `RequireFiles` returns
   `ErrMissing`; `SelfSignedIfMissing` generates a self-signed pair.
-- With `SelfSignedIfMissing`, a self-signed pair in `Dir` is replaced when it
-  expires within 30 days, no longer covers the expected names, has lost its
-  key, or is not yet valid. A pair in `Dir` that is not self-signed (one a
-  CA issued) is loaded as it is and never replaced; if it does not load,
-  `Load` fails.
-- Nothing is replaced unless the files on disk, checked right before
-  writing, are a self-signed certificate with its own key or no key. A key
-  that does not match the certificate (an operator part way through
-  replacing the pair, say), or a key with no certificate, is an error and
-  both files are left alone.
+- With `SelfSignedIfMissing`, a pair in `Dir` whose certificate carries the
+  package's mark (below) is replaced when it expires within 30 days, no
+  longer covers the expected names, has lost its key, has a key that does
+  not match or does not parse, or is not yet valid.
+- A pair in `Dir` without the mark is the operator's, whether a CA issued it
+  or it is self-signed (`openssl req -x509`, say). It is loaded as it is and
+  never written: not renewed, not regenerated (`Regenerate` returns
+  `ErrNotGenerated`), not replaced when its names differ. If it does not
+  load (expired, not yet valid, a key that does not match), `Load` fails.
+- Nothing is written unless the files on disk, checked right before
+  writing, are absent or a marked certificate. A key with no certificate,
+  or a certificate that does not parse, is an error and both files are left
+  alone.
+
+## The mark
+
+Every certificate the package generates has the Subject Organization
+`go.bison9.com/agent/tlscert` (the constant `Mark`) and is self-signed. Only
+such a certificate is ever renewed or written over. The mark is a Subject
+field rather than a private extension because the package has no registered
+OID arc of its own to put one under.
+
+**Migration:** a self-signed pair generated before the mark existed (an
+existing `self-signed.crt`, say) has no mark, so it is now treated as the
+operator's and is never renewed. Delete both files once; the next `Load`
+generates a marked pair and keeps it current from then on.
 
 ## The self-signed certificate
 
@@ -41,11 +57,14 @@ minutes ago for ten years, for server authentication, not a CA. Its names
 are the hostname, its FQDN (a CNAME lookup with a 2 s timeout), the
 interface addresses other than loopback and link-local, `Options.Names`,
 then `localhost`, `127.0.0.1` and `::1`; the common name is the first DNS
-name.
+name and the organization is `Mark`.
 
 `Dir`, when the package creates it, and both files are given `Options.Modes`
-exactly, whatever the umask (0700 and 0600 by default). Each file is written
-to a temporary file set to its mode first and renamed into place.
+exactly, whatever the umask (0700 and 0600 by default). Both files are
+written to temporary files in `Dir`, set to their mode first, and only then
+renamed into place, the certificate first. If the key's rename fails, the
+new marked certificate sits beside the old key, and the next `Load` or
+`Reload` regenerates the pair.
 
 ## Serving and changes
 
@@ -65,7 +84,7 @@ to a temporary file set to its mode first and renamed into place.
   and expiry alerts are the caller's: call `Reload` on your own ticker and
   read `Info().NotAfter`.
 - `Regenerate()` forces a new self-signed pair (`ErrNotGenerated` unless the
-  pair is a generated one).
+  pair is a generated one and the certificate on disk carries the mark).
 - `SetNames(names)` replaces `Options.Names` for the next regeneration.
 - `Inspect(path)` describes the first certificate in a PEM file, without a
   key.

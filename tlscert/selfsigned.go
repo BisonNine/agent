@@ -129,7 +129,7 @@ func covers(cert *x509.Certificate, names []string) bool {
 
 // newSelfSigned returns a PEM certificate and PKCS#8 key: ECDSA P-256, valid
 // from five minutes before now for validityYears, for server authentication,
-// with the first name as its common name.
+// with the first name as its common name and Mark as its organization.
 func newSelfSigned(names []string, now time.Time) (certPEM, keyPEM []byte, err error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -157,7 +157,7 @@ func newSelfSigned(names []string, now time.Time) (certPEM, keyPEM []byte, err e
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: cn},
+		Subject:               pkix.Name{CommonName: cn, Organization: []string{Mark}},
 		NotBefore:             now.Add(-5 * time.Minute),
 		NotAfter:              now.AddDate(validityYears, 0, 0),
 		KeyUsage:              x509.KeyUsageDigitalSignature,
@@ -201,12 +201,40 @@ func ensureDir(dir string, mode fs.FileMode) error {
 	return nil
 }
 
-// writeAtomic writes data to path through a temporary file in the same
-// directory, set to mode before any data is written, whatever the umask.
-func writeAtomic(path string, data []byte, mode fs.FileMode) (err error) {
+// writePair writes the certificate and key through temporary files in their
+// directories, each set to mode before any data is written, whatever the
+// umask. Both temporary files are written before either is renamed, and the
+// certificate is renamed first: if the key's rename fails, the new marked
+// certificate sits beside the old key or none, and the next Load or Reload
+// regenerates the pair as unloadable.
+func writePair(certPath string, certPEM []byte, keyPath string, keyPEM []byte, mode fs.FileMode) error {
+	certTmp, err := writeTemp(certPath, certPEM, mode)
+	if err != nil {
+		return err
+	}
+	keyTmp, err := writeTemp(keyPath, keyPEM, mode)
+	if err != nil {
+		_ = os.Remove(certTmp) //nolint:errcheck // the write already failed; a leftover temporary file is harmless
+		return err
+	}
+	if err := os.Rename(certTmp, certPath); err != nil {
+		_ = os.Remove(certTmp) //nolint:errcheck // the rename already failed; a leftover temporary file is harmless
+		_ = os.Remove(keyTmp)  //nolint:errcheck // as above
+		return fmt.Errorf("tlscert: %w", err)
+	}
+	if err := os.Rename(keyTmp, keyPath); err != nil {
+		_ = os.Remove(keyTmp) //nolint:errcheck // the rename already failed; a leftover temporary file is harmless
+		return fmt.Errorf("tlscert: %w", err)
+	}
+	return nil
+}
+
+// writeTemp writes data to a new temporary file beside path, set to mode
+// before any data is written, and returns its name.
+func writeTemp(path string, data []byte, mode fs.FileMode) (name string, err error) {
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
 	if err != nil {
-		return fmt.Errorf("tlscert: %w", err)
+		return "", fmt.Errorf("tlscert: %w", err)
 	}
 	tmp := f.Name()
 	defer func() {
@@ -216,19 +244,16 @@ func writeAtomic(path string, data []byte, mode fs.FileMode) (err error) {
 		}
 	}()
 	if err := f.Chmod(mode); err != nil {
-		return fmt.Errorf("tlscert: %w", err)
+		return "", fmt.Errorf("tlscert: %w", err)
 	}
 	if _, err := f.Write(data); err != nil {
-		return fmt.Errorf("tlscert: %w", err)
+		return "", fmt.Errorf("tlscert: %w", err)
 	}
 	if err := f.Sync(); err != nil {
-		return fmt.Errorf("tlscert: %w", err)
+		return "", fmt.Errorf("tlscert: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("tlscert: %w", err)
+		return "", fmt.Errorf("tlscert: %w", err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("tlscert: %w", err)
-	}
-	return nil
+	return tmp, nil
 }

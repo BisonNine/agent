@@ -13,10 +13,19 @@ project uses [Semantic Versioning](https://semver.org/).
   checks that it parses, its key matches and it is valid now. For the
   directory pair the caller chooses between an error (`RequireFiles`) and a
   generated self-signed pair (`SelfSignedIfMissing`: ECDSA P-256, valid ten
-  years, renewed within 30 days of expiry or when its names change). It
-  never writes to a path the operator named and never replaces a pair it
-  did not sign. Generated files take their modes exactly (0600 by default)
-  whatever the umask. `TLSConfig`, `Info`, `Reload`, `Regenerate`,
+  years, renewed within 30 days of expiry or when its names change). Every
+  generated certificate carries a mark (Subject Organization
+  `go.bison9.com/agent/tlscert`, the constant `Mark`), and only a pair in
+  the directory whose certificate carries it is ever renewed, regenerated
+  or written over. Any other pair there, CA-issued or self-signed, is the
+  operator's: loaded if valid, otherwise an error, and never written. The
+  package never writes to a path the operator named. Both files of a
+  generated pair are written to temporary files before either is renamed,
+  and a marked certificate whose key is missing or does not match is
+  regenerated. Generated files take their modes exactly (0600 by default)
+  whatever the umask. A host upgrading from a self-signed pair made before
+  the mark (Agency's `self-signed.crt`, say) deletes that pair once so a
+  marked one is generated. `TLSConfig`, `Info`, `Reload`, `Regenerate`,
   `SetNames`, `Inspect` and `Fingerprint`; standard library only, no
   logging.
 
