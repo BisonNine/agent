@@ -3,7 +3,7 @@
 `go.bison9.com/agent` (repository `github.com/BisonNine/agent`): one Go module
 holding `toolspec`, `toolkit`, `discovery`, `spawnllm`, `ctxengine`,
 `cogmem`, `accounting`, `fsmode`, `modelspec`, `clock`, `models`, `ident`,
-`hook`, `loop`, the root package `agent`, `agenttest`, `mcphost`, the
+`hook`, `loop`, the root package `agent`, `agenttest`, `mcphost`, `tlscert`, the
 `examples`, and the tool packages under `toolbox/` (`toolbox/shell`,
 `toolbox/kb`).
 
@@ -67,6 +67,8 @@ these rules. Now the `imports_test.go` guard in each package does. Keep them:
   import it; `ctxengine` and `cogmem` do not.
 - `ident` (the agent id rule) imports only the standard library, so a
   host's configuration can use it without the rest of the SDK.
+- `tlscert` (a server's TLS certificate) imports only `fsmode`, `clock` and
+  the standard library, and does not log.
 - `hook` (the contract the agent loop is built on) imports only `toolkit`,
   `spawnllm/protocoltypes` (types, never the `spawnllm` package with its
   clients), `accounting` and the standard library. It holds no logic: no

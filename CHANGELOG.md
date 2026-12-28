@@ -4,6 +4,22 @@ All notable changes to the Bison9 Agent SDK are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.17]
+
+### Added
+
+- `tlscert`: a server's TLS certificate. `Load` takes an explicit pair, then
+  a pair named by environment variables, then a pair in a directory, and
+  checks that it parses, its key matches and it is valid now. For the
+  directory pair the caller chooses between an error (`RequireFiles`) and a
+  generated self-signed pair (`SelfSignedIfMissing`: ECDSA P-256, valid ten
+  years, renewed within 30 days of expiry or when its names change). It
+  never writes to a path the operator named and never replaces a pair it
+  did not sign. Generated files take their modes exactly (0600 by default)
+  whatever the umask. `TLSConfig`, `Info`, `Reload`, `Regenerate`,
+  `SetNames`, `Inspect` and `Fingerprint`; standard library only, no
+  logging.
+
 ## [0.2.16]
 
 ### Added
