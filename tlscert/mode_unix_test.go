@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"go.bison9.com/agent/clock"
 	"go.bison9.com/agent/fsmode"
@@ -90,5 +91,33 @@ func TestMarkedPairUnreadableKeyNotReplaced(t *testing.T) {
 	}
 	if after, err := os.ReadFile(keyPath); err != nil || !bytes.Equal(before, after) {
 		t.Errorf("the key was rewritten: %v", err)
+	}
+}
+
+// A marked pair near expiry whose key cannot be read is an error, not a pair
+// to renew: the key is left as it is.
+func TestExpiringMarkedPairUnreadableKeyNotReplaced(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode 000 file")
+	}
+	stubHost(t, "alice", "", nil)
+	dir := t.TempDir()
+	certPath, keyPath := filepath.Join(dir, DefaultCertName), filepath.Join(dir, DefaultKeyName)
+	writeSelfSigned(t, certPath, keyPath, aliceNames, t0)
+	before := readBoth(t, dir)
+	if err := os.Chmod(keyPath, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(keyPath, 0o600) }) //nolint:errcheck // only lets TempDir clean up
+	clk := clock.NewFake(t0.AddDate(validityYears, 0, 0).Add(-10 * 24 * time.Hour))
+	if _, err := Load(Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clk}); err == nil {
+		t.Error("Load succeeded with an unreadable key")
+	}
+	checkMode(t, keyPath, 0)
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, readBoth(t, dir)) {
+		t.Error("the pair was rewritten")
 	}
 }

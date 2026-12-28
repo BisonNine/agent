@@ -19,7 +19,13 @@ project uses [Semantic Versioning](https://semver.org/).
   the directory whose certificate carries it is ever renewed, regenerated
   or written over. Any other pair there, CA-issued or self-signed, is the
   operator's: loaded if valid, otherwise an error, and never written. A
-  symlink there whose target is missing is an error, never a missing pair.
+  symlink there is the operator's too: a marked pair it points to is
+  loaded, but renewing or regenerating it is an error, and a symlink whose
+  target is missing is an error, never a missing pair. A marked pair whose
+  key cannot be read is an error and is left alone. Loads, reloads and
+  regenerations on one directory are serialised within the process; a
+  directory belongs to one process, and sharing it between processes is
+  unsupported.
   The package never writes to a path the operator named. Both files of a
   generated pair are written to temporary files before either is renamed,
   and a marked certificate whose key is missing or does not match is

@@ -1111,3 +1111,97 @@ func TestRegenerateNeverRemovesTargetFirst(t *testing.T) {
 		t.Errorf("renamed %d files, want 2", renamed)
 	}
 }
+
+// Concurrent Loads on one empty Dir agree on one generated pair: one of them
+// writes it and the others load it.
+func TestConcurrentLoadsOneDir(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	const rounds, loaders = 50, 16
+	for range rounds {
+		dir := t.TempDir()
+		opts := Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)}
+		infos := make([]Info, loaders)
+		errs := make([]error, loaders)
+		var wg sync.WaitGroup
+		for i := range loaders {
+			wg.Go(func() {
+				c, err := Load(opts)
+				if err != nil {
+					errs[i] = err
+					return
+				}
+				infos[i] = c.Info()
+			})
+		}
+		wg.Wait()
+		generated := 0
+		for i := range loaders {
+			if errs[i] != nil {
+				t.Fatalf("Load: %v", errs[i])
+			}
+			if infos[i].Generated {
+				generated++
+			}
+			if infos[i].Fingerprint != infos[0].Fingerprint {
+				t.Fatalf("Loads disagree on the pair")
+			}
+		}
+		if generated != 1 {
+			t.Fatalf("%d Loads generated a pair, want 1", generated)
+		}
+		if _, err := tls.LoadX509KeyPair(filepath.Join(dir, DefaultCertName), filepath.Join(dir, DefaultKeyName)); err != nil {
+			t.Fatalf("the pair on disk does not load: %v", err)
+		}
+	}
+}
+
+// A symlink in Dir is the operator's: a marked pair it points to is served,
+// but never renewed or regenerated through it.
+func TestSymlinkedMarkedPairNeverReplaced(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	writeSelfSigned(t, filepath.Join(elsewhere, DefaultCertName), filepath.Join(elsewhere, DefaultKeyName), aliceNames, t0)
+	before := readBoth(t, elsewhere)
+	for _, name := range []string{DefaultCertName, DefaultKeyName} {
+		if err := os.Symlink(filepath.Join(elsewhere, name), filepath.Join(dir, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	unchanged := func(step string) {
+		t.Helper()
+		for _, name := range []string{DefaultCertName, DefaultKeyName} {
+			path := filepath.Join(dir, name)
+			fi, err := os.Lstat(path)
+			if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+				t.Errorf("%s: %s was replaced: %v", step, name, err)
+				continue
+			}
+			if target, err := os.Readlink(path); err != nil || target != filepath.Join(elsewhere, name) {
+				t.Errorf("%s: %s now points to %q: %v", step, name, target, err)
+			}
+		}
+		if !bytes.Equal(before, readBoth(t, elsewhere)) {
+			t.Errorf("%s: the symlink targets were rewritten", step)
+		}
+	}
+	clk := clock.NewFake(t0)
+	opts := Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clk}
+	c := mustLoad(t, opts)
+	if info := c.Info(); info.Generated || info.Source != SourceGenerated {
+		t.Errorf("info = %+v", info)
+	}
+	if err := c.Regenerate(); err == nil {
+		t.Error("Regenerate succeeded through a symlink")
+	}
+	unchanged("Regenerate")
+
+	clk.Set(t0.AddDate(validityYears, 0, 0).Add(-10 * 24 * time.Hour))
+	if _, err := c.Reload(); err == nil {
+		t.Error("Reload renewed through a symlink")
+	}
+	unchanged("Reload")
+	if _, err := Load(opts); err == nil {
+		t.Error("Load renewed through a symlink")
+	}
+	unchanged("Load")
+}

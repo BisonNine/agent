@@ -34,8 +34,16 @@ match, and the certificate must be valid now (`ErrExpired`, `ErrNotYet`).
   load (expired, not yet valid, a key that does not match), `Load` fails.
 - Nothing is written unless the files on disk, checked right before
   writing, are absent or a marked certificate. A key with no certificate,
-  or a certificate that does not parse, is an error and both files are left
-  alone.
+  a key that cannot be read, or a certificate that does not parse, is an
+  error and both files are left alone.
+- A symlink in `Dir` (either file) is the operator's. A marked pair it
+  points to is loaded, but it is never written through or replaced: when
+  that pair would be renewed or regenerated, `Load`, `Reload` and
+  `Regenerate` return an error instead. A symlink whose target is missing
+  is an error, never a missing pair.
+- A `Dir` belongs to one process. Within it, every `Load`, `Reload` and
+  `Regenerate` on the same `Dir` is serialised, so concurrent callers agree
+  on one pair. Two processes sharing a `Dir` is unsupported.
 
 ## The mark
 

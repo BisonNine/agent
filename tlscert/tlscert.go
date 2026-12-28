@@ -12,7 +12,10 @@
 //
 // The package never writes to a path the operator named, and never writes
 // over a pair in Dir unless its certificate carries the package's mark (see
-// Mark): any other pair there is the operator's.
+// Mark): any other pair there is the operator's, as is a symlink there.
+//
+// A Dir belongs to one process. Loads in one process are serialised per Dir;
+// two processes sharing a Dir is unsupported.
 package tlscert
 
 import (
@@ -150,6 +153,7 @@ type Certificate struct {
 	opts              Options
 	source            Source
 	certFile, keyFile string
+	dirKey            string // the absolute Dir, keying dirLocks
 
 	mu    sync.Mutex // serialises Reload, Regenerate and SetNames
 	names []string   // guarded by mu
@@ -236,7 +240,11 @@ func (c *Certificate) resolve() error {
 	if keyName == "" {
 		keyName = DefaultKeyName
 	}
-	c.source = SourceDir
+	dirKey, err := filepath.Abs(o.Dir)
+	if err != nil {
+		return fmt.Errorf("tlscert: %w", err)
+	}
+	c.source, c.dirKey = SourceDir, dirKey
 	c.certFile = filepath.Join(o.Dir, certName)
 	c.keyFile = filepath.Join(o.Dir, keyName)
 	if c.keeps() && c.certFile == c.keyFile {
@@ -246,6 +254,25 @@ func (c *Certificate) resolve() error {
 }
 
 func (c *Certificate) now() time.Time { return clock.Or(c.opts.Clock).Now() }
+
+// dirLocks holds a *sync.Mutex per absolute Dir, serialising the checks and
+// writes of every Certificate in the process that keeps a pair there.
+var (
+	dirLocksMu sync.Mutex
+	dirLocks   = map[string]*sync.Mutex{}
+)
+
+func (c *Certificate) lockDir() func() {
+	dirLocksMu.Lock()
+	mu := dirLocks[c.dirKey]
+	if mu == nil {
+		mu = new(sync.Mutex)
+		dirLocks[c.dirKey] = mu
+	}
+	dirLocksMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
 
 // keeps reports whether this package generates and maintains the pair.
 func (c *Certificate) keeps() bool {
@@ -258,6 +285,7 @@ func (c *Certificate) load(now time.Time) (*loaded, error) {
 	if !c.keeps() {
 		return c.read(c.source, now)
 	}
+	defer c.lockDir()()
 	l, reason, err := c.checkDir(now)
 	if err != nil || reason == "" {
 		return l, err
@@ -305,10 +333,11 @@ var (
 
 // replaceable reads the certificate in Dir and says whether this package may
 // write over the pair. It may when both files are absent (errAbsent), or when
-// the certificate carries the package's mark, whatever the state of its key.
-// A certificate without the mark is the operator's (errOperator). Anything
-// else is an error and neither file is touched: a key without a certificate,
-// a certificate that does not parse, or a symlink whose target is missing.
+// the certificate carries the package's mark and its key is missing or can be
+// read. A certificate without the mark is the operator's (errOperator).
+// Anything else is an error and neither file is touched: a key without a
+// certificate, a key that cannot be read, a certificate that does not parse,
+// or a symlink whose target is missing.
 func (c *Certificate) replaceable() (*x509.Certificate, error) {
 	_, certErr := os.Lstat(c.certFile)
 	_, keyErr := os.Lstat(c.keyFile)
@@ -326,9 +355,11 @@ func (c *Certificate) replaceable() (*x509.Certificate, error) {
 		return nil, fmt.Errorf("%w: %w (the key %s exists and is not replaced)", ErrMissing, certErr, c.keyFile)
 	}
 	if !keyMissing {
-		if _, err := os.Stat(c.keyFile); err != nil {
+		f, err := os.Open(c.keyFile)
+		if err != nil {
 			return nil, targetErr(c.keyFile, err)
 		}
+		_ = f.Close() //nolint:errcheck // opened only to prove the key is readable
 	}
 	certPEM, err := os.ReadFile(c.certFile)
 	if err != nil {
@@ -429,6 +460,11 @@ func (c *Certificate) generate(now time.Time, reason string) (*loaded, error) {
 	} else if err != nil && !errors.Is(err, errAbsent) {
 		return nil, err
 	}
+	for _, path := range []string{c.certFile, c.keyFile} {
+		if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("tlscert: %s is a symlink; it is the operator's and is not replaced", path)
+		}
+	}
 	certPEM, keyPEM, err := newSelfSigned(c.expectedNames(), now)
 	if err != nil {
 		return nil, err
@@ -508,6 +544,7 @@ func (c *Certificate) Regenerate() error {
 	if !c.keeps() || c.cur.Load().info.Source != SourceGenerated {
 		return fmt.Errorf("%w: %s", ErrNotGenerated, c.certFile)
 	}
+	defer c.lockDir()()
 	l, err := c.generate(c.now(), "forced")
 	if err != nil {
 		return err
