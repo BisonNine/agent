@@ -154,7 +154,7 @@ type Certificate struct {
 	opts              Options
 	source            Source
 	certFile, keyFile string
-	dirKey            string // Dir with symlinks resolved when it exists, keying dirLocks
+	dirKey            string // lockKey of Dir, keying dirLocks
 
 	mu    sync.Mutex // serialises Reload, Regenerate and SetNames
 	names []string   // guarded by mu
@@ -241,12 +241,9 @@ func (c *Certificate) resolve() error {
 	if keyName == "" {
 		keyName = DefaultKeyName
 	}
-	dirKey, err := filepath.Abs(o.Dir)
+	dirKey, err := lockKey(o.Dir)
 	if err != nil {
 		return fmt.Errorf("tlscert: %w", err)
-	}
-	if resolved, err := filepath.EvalSymlinks(dirKey); err == nil {
-		dirKey = resolved
 	}
 	c.source, c.dirKey = SourceDir, dirKey
 	c.certFile = filepath.Join(o.Dir, certName)
@@ -255,6 +252,27 @@ func (c *Certificate) resolve() error {
 		return fmt.Errorf("tlscert: a generated pair needs two files; CertName and KeyName are both %q", certName)
 	}
 	return nil
+}
+
+// lockKey is dir made absolute with the symlinks in its longest existing
+// ancestor resolved, so it is the same before and after dir is created.
+func lockKey(dir string) (string, error) {
+	p, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	rest := ""
+	for {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(resolved, rest), nil
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Join(p, rest), nil
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
 }
 
 func (c *Certificate) now() time.Time { return clock.Or(c.opts.Clock).Now() }

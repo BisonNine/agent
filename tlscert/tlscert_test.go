@@ -1257,3 +1257,40 @@ func TestSymlinkedDirSharesLock(t *testing.T) {
 		}
 	}
 }
+
+// The lock key does not depend on whether Dir exists yet: a Dir under a
+// symlinked parent, named through the link and through the real path before
+// it is created, shares one lock with a Certificate made after it exists.
+func TestUncreatedDirSharesLock(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	base := t.TempDir()
+	realDir, link := filepath.Join(base, "real"), filepath.Join(base, "link")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	before := make([]*Certificate, 0, 2)
+	for _, dir := range []string{filepath.Join(link, "tls"), filepath.Join(realDir, "tls")} {
+		c := &Certificate{opts: Options{Dir: dir, Missing: SelfSignedIfMissing}}
+		if err := c.resolve(); err != nil {
+			t.Fatal(err)
+		}
+		before = append(before, c)
+	}
+	after := mustLoad(t, Options{Dir: filepath.Join(link, "tls"), Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)})
+	unlock := after.lockDir()
+	defer unlock()
+	for _, c := range before {
+		dirLocksMu.Lock()
+		mu := dirLocks[c.dirKey]
+		dirLocksMu.Unlock()
+		if mu == nil || mu.TryLock() {
+			t.Errorf("Dir %q resolved before it existed does not share the lock (keys %q, %q)", c.opts.Dir, c.dirKey, after.dirKey)
+			if mu != nil {
+				mu.Unlock()
+			}
+		}
+	}
+}
