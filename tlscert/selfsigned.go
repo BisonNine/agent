@@ -206,7 +206,8 @@ func ensureDir(dir string, mode fs.FileMode) error {
 
 // writePair writes the certificate and key through temporary files in their
 // directories, each set to its mode before any data is written, whatever the
-// umask: the certificate to mode, the key to mode without the "other" bits. Both temporary files are written before either is renamed, and the
+// umask: the certificate to mode, the key to mode without the "other" bits.
+// Both temporary files are written before either is renamed, and the
 // certificate is renamed first: if the key's rename fails, the new marked
 // certificate sits beside the old key or none, and the next Load or Reload
 // regenerates the pair as unloadable.

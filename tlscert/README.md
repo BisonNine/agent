@@ -43,7 +43,8 @@ match, and the certificate must be valid now (`ErrExpired`, `ErrNotYet`).
   whose target is missing is an error, never a missing pair.
 - A `Dir` belongs to one process. Within it, every `Load`, `Reload` and
   `Regenerate` on the same `Dir` (with symlinks in its path resolved) is
-  serialised, so concurrent callers agree on one pair. Two processes sharing a `Dir` is unsupported.
+  serialised, so concurrent callers agree on one pair. Two processes
+  sharing a `Dir` is unsupported.
 
 ## The mark
 
@@ -72,11 +73,11 @@ name and the organization is `Mark`.
 `Dir`, when the package creates it, and both files are given `Options.Modes`
 exactly, whatever the umask (0700 and 0600 by default), except that the key
 never gets the "other" bits: it takes `Modes.File &^ 0o007`, so `File: 0o644`
-gives a 0644 certificate and a 0640 key. Both files are
-written to temporary files in `Dir`, set to their mode first, and only then
-renamed into place, the certificate first. If the key's rename fails, the
-new marked certificate sits beside the old key, and the next `Load` or
-`Reload` regenerates the pair.
+gives a 0644 certificate and a 0640 key. Both files are written to
+temporary files in `Dir`, set to their mode first, and only then renamed
+into place, the certificate first. If the key's rename fails, the new
+marked certificate sits beside the old key, and the next `Load` or `Reload`
+regenerates the pair.
 
 ## Serving and changes
 

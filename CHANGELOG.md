@@ -31,11 +31,11 @@ project uses [Semantic Versioning](https://semver.org/).
   generated pair are written to temporary files before either is renamed,
   and a marked certificate whose key is missing or does not match is
   regenerated. Generated files take their modes exactly (0600 by default)
-  whatever the umask, except that the key never gets the "other" bits. A host upgrading from a self-signed pair made before
-  the mark (Agency's `self-signed.crt`, say) deletes that pair once so a
-  marked one is generated. `TLSConfig`, `Info`, `Reload`, `Regenerate`,
-  `SetNames`, `Inspect` and `Fingerprint`; standard library only, no
-  logging.
+  whatever the umask, except that the key never gets the "other" bits. A
+  host upgrading from a self-signed pair made before the mark (Agency's
+  `self-signed.crt`, say) deletes that pair once so a marked one is
+  generated. `TLSConfig`, `Info`, `Reload`, `Regenerate`, `SetNames`,
+  `Inspect` and `Fingerprint`; standard library only, no logging.
 
 ## [0.2.16]
 
