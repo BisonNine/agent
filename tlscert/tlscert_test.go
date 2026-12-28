@@ -1003,8 +1003,9 @@ func TestDanglingSymlinksNeverReplaced(t *testing.T) {
 					t.Skipf("symlinks unavailable: %v", err)
 				}
 			}
-			if _, err := Load(Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)}); err == nil {
-				t.Error("Load succeeded")
+			_, err := Load(Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)})
+			if err == nil || !strings.Contains(err.Error(), "is a symlink whose target is missing") {
+				t.Errorf("Load err = %v, want a symlink whose target is missing", err)
 			}
 			for path, link := range links {
 				if !link {
