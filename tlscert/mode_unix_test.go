@@ -109,15 +109,62 @@ func TestExpiringMarkedPairUnreadableKeyNotReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(keyPath, 0o600) }) //nolint:errcheck // only lets TempDir clean up
-	clk := clock.NewFake(t0.AddDate(validityYears, 0, 0).Add(-10 * 24 * time.Hour))
-	if _, err := Load(Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clk}); err == nil {
-		t.Error("Load succeeded with an unreadable key")
-	}
-	checkMode(t, keyPath, 0)
+	clk := clock.NewFake(t0)
+	opts := Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clk}
 	if err := os.Chmod(keyPath, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(before, readBoth(t, dir)) {
-		t.Error("the pair was rewritten")
+	c, err := Load(opts)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := os.Chmod(keyPath, 0); err != nil {
+		t.Fatal(err)
+	}
+	clk.Set(t0.AddDate(validityYears, 0, 0).Add(-10 * 24 * time.Hour))
+	untouched := func(step string) {
+		t.Helper()
+		checkMode(t, keyPath, 0)
+		if err := os.Chmod(keyPath, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, readBoth(t, dir)) {
+			t.Errorf("%s: the pair was rewritten", step)
+		}
+		if err := os.Chmod(keyPath, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Load(opts); err == nil {
+		t.Error("Load succeeded with an unreadable key")
+	}
+	untouched("Load")
+	if _, err := c.Reload(); err == nil {
+		t.Error("Reload succeeded with an unreadable key")
+	}
+	untouched("Reload")
+	if err := c.Regenerate(); err == nil {
+		t.Error("Regenerate succeeded with an unreadable key")
+	}
+	untouched("Regenerate")
+}
+
+// The private key never gets the "other" permission bits, even when
+// Modes.File grants them; the certificate keeps Modes.File.
+func TestKeyNeverWorldReadable(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	old := syscall.Umask(0)
+	defer syscall.Umask(old)
+	dir := filepath.Join(t.TempDir(), "tls")
+	c, err := Load(Options{Dir: dir, Missing: SelfSignedIfMissing, Modes: fsmode.Modes{File: 0o644}, Clock: clock.NewFake(t0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkMode(t, filepath.Join(dir, DefaultCertName), 0o644)
+	checkMode(t, filepath.Join(dir, DefaultKeyName), 0o640)
+	if err := c.Regenerate(); err != nil {
+		t.Fatal(err)
+	}
+	checkMode(t, filepath.Join(dir, DefaultCertName), 0o644)
+	checkMode(t, filepath.Join(dir, DefaultKeyName), 0o640)
 }

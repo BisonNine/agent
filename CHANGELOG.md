@@ -19,18 +19,19 @@ project uses [Semantic Versioning](https://semver.org/).
   the directory whose certificate carries it is ever renewed, regenerated
   or written over. Any other pair there, CA-issued or self-signed, is the
   operator's: loaded if valid, otherwise an error, and never written. A
-  symlink there is the operator's too: a marked pair it points to is
-  loaded, but renewing or regenerating it is an error, and a symlink whose
-  target is missing is an error, never a missing pair. A marked pair whose
-  key cannot be read is an error and is left alone. Loads, reloads and
-  regenerations on one directory are serialised within the process; a
+  symlink there is the operator's too, even to a marked pair: loaded as it
+  is with source `dir`, never renewed or regenerated, and an error only
+  when invalid; a symlink whose target is missing is an error, never a
+  missing pair. A marked pair whose key cannot be read is an error and is
+  left alone. Loads, reloads and regenerations on one directory (symlinks
+  in its path resolved) are serialised within the process; a
   directory belongs to one process, and sharing it between processes is
   unsupported.
   The package never writes to a path the operator named. Both files of a
   generated pair are written to temporary files before either is renamed,
   and a marked certificate whose key is missing or does not match is
   regenerated. Generated files take their modes exactly (0600 by default)
-  whatever the umask. A host upgrading from a self-signed pair made before
+  whatever the umask, except that the key never gets the "other" bits. A host upgrading from a self-signed pair made before
   the mark (Agency's `self-signed.crt`, say) deletes that pair once so a
   marked one is generated. `TLSConfig`, `Info`, `Reload`, `Regenerate`,
   `SetNames`, `Inspect` and `Fingerprint`; standard library only, no

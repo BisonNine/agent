@@ -36,14 +36,14 @@ match, and the certificate must be valid now (`ErrExpired`, `ErrNotYet`).
   writing, are absent or a marked certificate. A key with no certificate,
   a key that cannot be read, or a certificate that does not parse, is an
   error and both files are left alone.
-- A symlink in `Dir` (either file) is the operator's. A marked pair it
-  points to is loaded, but it is never written through or replaced: when
-  that pair would be renewed or regenerated, `Load`, `Reload` and
-  `Regenerate` return an error instead. A symlink whose target is missing
-  is an error, never a missing pair.
+- A symlink in `Dir` (either file) is the operator's, even when it points
+  to a marked pair: the pair is loaded as it is with `Source` `dir`, never
+  renewed or replaced when its names differ (`Regenerate` returns
+  `ErrNotGenerated`), and `Load` fails only when it is invalid. A symlink
+  whose target is missing is an error, never a missing pair.
 - A `Dir` belongs to one process. Within it, every `Load`, `Reload` and
-  `Regenerate` on the same `Dir` is serialised, so concurrent callers agree
-  on one pair. Two processes sharing a `Dir` is unsupported.
+  `Regenerate` on the same `Dir` (with symlinks in its path resolved) is
+  serialised, so concurrent callers agree on one pair. Two processes sharing a `Dir` is unsupported.
 
 ## The mark
 
@@ -70,7 +70,9 @@ then `localhost`, `127.0.0.1` and `::1`; the common name is the first DNS
 name and the organization is `Mark`.
 
 `Dir`, when the package creates it, and both files are given `Options.Modes`
-exactly, whatever the umask (0700 and 0600 by default). Both files are
+exactly, whatever the umask (0700 and 0600 by default), except that the key
+never gets the "other" bits: it takes `Modes.File &^ 0o007`, so `File: 0o644`
+gives a 0644 certificate and a 0640 key. Both files are
 written to temporary files in `Dir`, set to their mode first, and only then
 renamed into place, the certificate first. If the key's rename fails, the
 new marked certificate sits beside the old key, and the next `Load` or

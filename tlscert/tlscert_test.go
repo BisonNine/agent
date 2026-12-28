@@ -1155,9 +1155,10 @@ func TestConcurrentLoadsOneDir(t *testing.T) {
 	}
 }
 
-// A symlink in Dir is the operator's: a marked pair it points to is served,
-// but never renewed or regenerated through it.
-func TestSymlinkedMarkedPairNeverReplaced(t *testing.T) {
+// A symlink in Dir is the operator's: a marked pair it points to loads as it
+// is, with Source dir, inside the renewal window and when its names no longer
+// match, and is never renewed, regenerated or written through.
+func TestSymlinkedMarkedPairIsOperators(t *testing.T) {
 	stubHost(t, "alice", "", nil)
 	dir, elsewhere := t.TempDir(), t.TempDir()
 	writeSelfSigned(t, filepath.Join(elsewhere, DefaultCertName), filepath.Join(elsewhere, DefaultKeyName), aliceNames, t0)
@@ -1184,24 +1185,75 @@ func TestSymlinkedMarkedPairNeverReplaced(t *testing.T) {
 			t.Errorf("%s: the symlink targets were rewritten", step)
 		}
 	}
+	operators := func(step string, c *Certificate) {
+		t.Helper()
+		if info := c.Info(); info.Generated || info.Source != SourceDir {
+			t.Errorf("%s: info = %+v, want Source dir, not generated", step, info)
+		}
+	}
 	clk := clock.NewFake(t0)
 	opts := Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clk}
 	c := mustLoad(t, opts)
-	if info := c.Info(); info.Generated || info.Source != SourceGenerated {
-		t.Errorf("info = %+v", info)
-	}
-	if err := c.Regenerate(); err == nil {
-		t.Error("Regenerate succeeded through a symlink")
+	operators("Load", c)
+	if err := c.Regenerate(); !errors.Is(err, ErrNotGenerated) {
+		t.Errorf("Regenerate err = %v, want ErrNotGenerated", err)
 	}
 	unchanged("Regenerate")
 
 	clk.Set(t0.AddDate(validityYears, 0, 0).Add(-10 * 24 * time.Hour))
-	if _, err := c.Reload(); err == nil {
-		t.Error("Reload renewed through a symlink")
+	if _, err := c.Reload(); err != nil {
+		t.Errorf("Reload inside the renewal window: %v", err)
 	}
-	unchanged("Reload")
-	if _, err := Load(opts); err == nil {
-		t.Error("Load renewed through a symlink")
+	operators("Reload inside the renewal window", c)
+	unchanged("Reload inside the renewal window")
+	c = mustLoad(t, opts)
+	operators("Load inside the renewal window", c)
+	unchanged("Load inside the renewal window")
+
+	clk.Set(t0)
+	c.SetNames([]string{"bob.example"})
+	if _, err := c.Reload(); err != nil {
+		t.Errorf("Reload with names that no longer match: %v", err)
 	}
-	unchanged("Load")
+	operators("Reload with names that no longer match", c)
+	opts.Names = []string{"bob.example"}
+	c = mustLoad(t, opts)
+	operators("Load with names that no longer match", c)
+	if err := c.Regenerate(); !errors.Is(err, ErrNotGenerated) {
+		t.Errorf("Regenerate err = %v, want ErrNotGenerated", err)
+	}
+	unchanged("names changed")
+
+	clk.Set(t0.AddDate(validityYears, 0, 1))
+	if _, err := Load(opts); !errors.Is(err, ErrExpired) {
+		t.Errorf("Load of the expired pair err = %v, want ErrExpired", err)
+	}
+	unchanged("expired")
+}
+
+// Two Options naming one directory, one of them through a symlink, share
+// the per-Dir lock.
+func TestSymlinkedDirSharesLock(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	base := t.TempDir()
+	dir, link := filepath.Join(base, "tls"), filepath.Join(base, "link")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	a := mustLoad(t, Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)})
+	b := mustLoad(t, Options{Dir: link, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)})
+	unlock := a.lockDir()
+	defer unlock()
+	dirLocksMu.Lock()
+	mu := dirLocks[b.dirKey]
+	dirLocksMu.Unlock()
+	if mu == nil || mu.TryLock() {
+		t.Errorf("Dir %q and %q do not share a lock (keys %q, %q)", dir, link, a.dirKey, b.dirKey)
+		if mu != nil {
+			mu.Unlock()
+		}
+	}
 }

@@ -117,8 +117,9 @@ type Options struct {
 	Names []string
 
 	// Modes of Dir, when this package creates it, and of a generated pair;
-	// zero fields mean 0700 and 0600. The file mode is set exactly,
-	// whatever the umask.
+	// zero fields mean 0700 and 0600. Modes are set exactly, whatever the
+	// umask, except that the private key never gets the "other" bits: it
+	// takes File &^ 0o007.
 	Modes fsmode.Modes
 
 	// Clock is the time source; nil means clock.Real.
@@ -153,7 +154,7 @@ type Certificate struct {
 	opts              Options
 	source            Source
 	certFile, keyFile string
-	dirKey            string // the absolute Dir, keying dirLocks
+	dirKey            string // Dir with symlinks resolved when it exists, keying dirLocks
 
 	mu    sync.Mutex // serialises Reload, Regenerate and SetNames
 	names []string   // guarded by mu
@@ -244,6 +245,9 @@ func (c *Certificate) resolve() error {
 	if err != nil {
 		return fmt.Errorf("tlscert: %w", err)
 	}
+	if resolved, err := filepath.EvalSymlinks(dirKey); err == nil {
+		dirKey = resolved
+	}
 	c.source, c.dirKey = SourceDir, dirKey
 	c.certFile = filepath.Join(o.Dir, certName)
 	c.keyFile = filepath.Join(o.Dir, keyName)
@@ -255,7 +259,7 @@ func (c *Certificate) resolve() error {
 
 func (c *Certificate) now() time.Time { return clock.Or(c.opts.Clock).Now() }
 
-// dirLocks holds a *sync.Mutex per absolute Dir, serialising the checks and
+// dirLocks holds a *sync.Mutex per resolved Dir, serialising the checks and
 // writes of every Certificate in the process that keeps a pair there.
 var (
 	dirLocksMu sync.Mutex
@@ -334,13 +338,13 @@ var (
 // replaceable reads the certificate in Dir and says whether this package may
 // write over the pair. It may when both files are absent (errAbsent), or when
 // the certificate carries the package's mark and its key is missing or can be
-// read. A certificate without the mark is the operator's (errOperator).
-// Anything else is an error and neither file is touched: a key without a
-// certificate, a key that cannot be read, a certificate that does not parse,
-// or a symlink whose target is missing.
+// read. A certificate without the mark, or a symlink for either file, is the
+// operator's (errOperator). Anything else is an error and neither file is
+// touched: a key without a certificate, a key that cannot be read, a
+// certificate that does not parse, or a symlink whose target is missing.
 func (c *Certificate) replaceable() (*x509.Certificate, error) {
-	_, certErr := os.Lstat(c.certFile)
-	_, keyErr := os.Lstat(c.keyFile)
+	certFi, certErr := os.Lstat(c.certFile)
+	keyFi, keyErr := os.Lstat(c.keyFile)
 	certMissing, keyMissing := errors.Is(certErr, fs.ErrNotExist), errors.Is(keyErr, fs.ErrNotExist)
 	if certErr != nil && !certMissing {
 		return nil, fmt.Errorf("tlscert: %w", certErr)
@@ -350,6 +354,22 @@ func (c *Certificate) replaceable() (*x509.Certificate, error) {
 	}
 	if certMissing && keyMissing {
 		return nil, errAbsent
+	}
+	symlinked := false
+	for _, f := range []struct {
+		path string
+		fi   fs.FileInfo
+	}{{c.certFile, certFi}, {c.keyFile, keyFi}} {
+		if f.fi == nil || f.fi.Mode()&fs.ModeSymlink == 0 {
+			continue
+		}
+		if _, err := os.Stat(f.path); err != nil {
+			return nil, targetErr(f.path, err)
+		}
+		symlinked = true
+	}
+	if symlinked {
+		return nil, errOperator
 	}
 	if certMissing {
 		return nil, fmt.Errorf("%w: %w (the key %s exists and is not replaced)", ErrMissing, certErr, c.keyFile)
@@ -456,14 +476,9 @@ func (c *Certificate) generate(now time.Time, reason string) (*loaded, error) {
 	// Checked again on disk right before writing: the files may have
 	// changed since the pair being served was loaded.
 	if _, err := c.replaceable(); errors.Is(err, errOperator) {
-		return nil, fmt.Errorf("%w: %s does not carry the mark %q and is not replaced", ErrNotGenerated, c.certFile, Mark)
+		return nil, fmt.Errorf("%w: %s is a symlink or does not carry the mark %q, and is not replaced", ErrNotGenerated, c.certFile, Mark)
 	} else if err != nil && !errors.Is(err, errAbsent) {
 		return nil, err
-	}
-	for _, path := range []string{c.certFile, c.keyFile} {
-		if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-			return nil, fmt.Errorf("tlscert: %s is a symlink; it is the operator's and is not replaced", path)
-		}
 	}
 	certPEM, keyPEM, err := newSelfSigned(c.expectedNames(), now)
 	if err != nil {
