@@ -23,19 +23,22 @@ project uses [Semantic Versioning](https://semver.org/).
   is with source `dir`, never renewed or regenerated, and an error only
   when invalid; a symlink whose target is missing is an error, never a
   missing pair. A marked pair whose key cannot be read is an error and is
-  left alone. Loads, reloads and regenerations on one directory (symlinks
-  in its path resolved) are serialised within the process; a
-  directory belongs to one process, and sharing it between processes is
-  unsupported.
-  The package never writes to a path the operator named. Both files of a
-  generated pair are written to temporary files before either is renamed,
-  and a marked certificate whose key is missing or does not match is
-  regenerated. Generated files take their modes exactly (0600 by default)
-  whatever the umask, except that the key never gets the "other" bits. A
-  host upgrading from a self-signed pair made before the mark (Agency's
-  `self-signed.crt`, say) deletes that pair once so a marked one is
-  generated. `TLSConfig`, `Info`, `Reload`, `Regenerate`, `SetNames`,
-  `Inspect` and `Fingerprint`; standard library only, no logging.
+  left alone. Loads, reloads and regenerations on one directory are
+  serialised within the process, keyed by the directory's longest existing
+  ancestor with its symlinks resolved plus the rest of the path, so the key
+  is the same before and after the directory is created; a directory
+  belongs to one process, and sharing it between processes is unsupported.
+  The directory is cleaned lexically once, and that one path is created and
+  written to. The package never writes to a path the operator named. Both
+  files of a generated pair are written to temporary files before either is
+  renamed, and a marked certificate whose key is missing or does not match
+  is regenerated. Generated files take their modes exactly (0600 by
+  default) whatever the umask, except that the key never gets the "other"
+  bits: it may be group-readable, never world-readable. A host upgrading
+  from a self-signed pair made before the mark (Agency's `self-signed.crt`,
+  say) deletes that pair once so a marked one is generated. `TLSConfig`,
+  `Info`, `Reload`, `Regenerate`, `SetNames`, `Inspect` and `Fingerprint`;
+  standard library only, no logging.
 
 ## [0.2.16]
 

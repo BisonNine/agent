@@ -104,7 +104,8 @@ type Options struct {
 	EnvCert, EnvKey string
 
 	// Dir holds the pair when no explicit or environment path is given:
-	// Dir/CertName and Dir/KeyName.
+	// Dir/CertName and Dir/KeyName. It is cleaned lexically first, so
+	// "a/b/../c" is "a/c" whatever a/b links to.
 	Dir string
 	// CertName and KeyName default to DefaultCertName and DefaultKeyName.
 	CertName, KeyName string
@@ -119,7 +120,8 @@ type Options struct {
 	// Modes of Dir, when this package creates it, and of a generated pair;
 	// zero fields mean 0700 and 0600. Modes are set exactly, whatever the
 	// umask, except that the private key never gets the "other" bits: it
-	// takes File &^ 0o007.
+	// takes File &^ 0o007, so it may be group-readable (0640, say) but is
+	// never world-readable.
 	Modes fsmode.Modes
 
 	// Clock is the time source; nil means clock.Real.
@@ -154,7 +156,8 @@ type Certificate struct {
 	opts              Options
 	source            Source
 	certFile, keyFile string
-	dirKey            string // lockKey of Dir, keying dirLocks
+	dir               string // Dir, cleaned; the directory created and written to
+	dirKey            string // lockKey of dir, keying dirLocks
 
 	mu    sync.Mutex // serialises Reload, Regenerate and SetNames
 	names []string   // guarded by mu
@@ -241,13 +244,14 @@ func (c *Certificate) resolve() error {
 	if keyName == "" {
 		keyName = DefaultKeyName
 	}
-	dirKey, err := lockKey(o.Dir)
+	dir := filepath.Clean(o.Dir)
+	dirKey, err := lockKey(dir)
 	if err != nil {
 		return fmt.Errorf("tlscert: %w", err)
 	}
-	c.source, c.dirKey = SourceDir, dirKey
-	c.certFile = filepath.Join(o.Dir, certName)
-	c.keyFile = filepath.Join(o.Dir, keyName)
+	c.source, c.dir, c.dirKey = SourceDir, dir, dirKey
+	c.certFile = filepath.Join(dir, certName)
+	c.keyFile = filepath.Join(dir, keyName)
 	if c.keeps() && c.certFile == c.keyFile {
 		return fmt.Errorf("tlscert: a generated pair needs two files; CertName and KeyName are both %q", certName)
 	}
@@ -503,7 +507,7 @@ func (c *Certificate) generate(now time.Time, reason string) (*loaded, error) {
 		return nil, err
 	}
 	modes := c.opts.Modes.Or(fsmode.Modes{Dir: fsmode.DefaultDir, File: fsmode.DefaultFile})
-	if dirErr := ensureDir(c.opts.Dir, modes.Dir); dirErr != nil {
+	if dirErr := ensureDir(c.dir, modes.Dir); dirErr != nil {
 		return nil, dirErr
 	}
 	if writeErr := writePair(c.certFile, certPEM, c.keyFile, keyPEM, modes.File); writeErr != nil {

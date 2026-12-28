@@ -1295,3 +1295,37 @@ func TestUncreatedDirSharesLock(t *testing.T) {
 		}
 	}
 }
+
+// A Dir with ".." after a symlink is cleaned once and used everywhere: the
+// directory created is the one written to, not the one the kernel resolves.
+func TestDirDotDotAfterSymlink(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	base := t.TempDir()
+	target := filepath.Join(base, "releases", "v3")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(base, "app")
+	if err := os.Mkdir(app, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(app, "current")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	dir := filepath.Join(app, "current") + "/../tls"
+	c := mustLoad(t, Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)})
+	want := filepath.Join(app, "tls")
+	if info := c.Info(); info.CertFile != filepath.Join(want, DefaultCertName) ||
+		info.KeyFile != filepath.Join(want, DefaultKeyName) {
+		t.Errorf("pair at %s and %s, want it in %s", info.CertFile, info.KeyFile, want)
+	}
+	for _, name := range []string{DefaultCertName, DefaultKeyName} {
+		if _, err := os.Stat(filepath.Join(want, name)); err != nil {
+			t.Errorf("%s not written to %s: %v", name, want, err)
+		}
+	}
+	stray := filepath.Join(base, "releases", "tls")
+	if _, err := os.Lstat(stray); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s was created (err %v), not the directory written to", stray, err)
+	}
+}

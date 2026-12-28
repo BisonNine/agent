@@ -73,11 +73,12 @@ name and the organization is `Mark`.
 `Dir`, when the package creates it, and both files are given `Options.Modes`
 exactly, whatever the umask (0700 and 0600 by default), except that the key
 never gets the "other" bits: it takes `Modes.File &^ 0o007`, so `File: 0o644`
-gives a 0644 certificate and a 0640 key. Both files are written to
-temporary files in `Dir`, set to their mode first, and only then renamed
-into place, the certificate first. If the key's rename fails, the new
-marked certificate sits beside the old key, and the next `Load` or `Reload`
-regenerates the pair.
+gives a 0644 certificate and a 0640 key. The key keeps the group bits, so it
+may be group-readable (`root:canban` 0640, say), but it is never
+world-readable. Both files are written to temporary files in `Dir`, set to
+their mode first, and only then renamed into place, the certificate first.
+If the key's rename fails, the new marked certificate sits beside the old
+key, and the next `Load` or `Reload` regenerates the pair.
 
 ## Serving and changes
 
