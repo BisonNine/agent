@@ -107,7 +107,8 @@ type Options struct {
 	// Dir/CertName and Dir/KeyName. It is cleaned lexically first, so
 	// "a/b/../c" is "a/c" whatever a/b links to.
 	Dir string
-	// CertName and KeyName default to DefaultCertName and DefaultKeyName.
+	// CertName and KeyName are plain file names in Dir (no separator, not
+	// "." or ".."); they default to DefaultCertName and DefaultKeyName.
 	CertName, KeyName string
 
 	// Missing applies only to the pair in Dir. Explicit or environment
@@ -243,6 +244,11 @@ func (c *Certificate) resolve() error {
 	}
 	if keyName == "" {
 		keyName = DefaultKeyName
+	}
+	for _, n := range []string{certName, keyName} {
+		if n == "." || n == ".." || filepath.Base(n) != n {
+			return fmt.Errorf("tlscert: CertName and KeyName must be file names in Dir, not paths: %q", n)
+		}
 	}
 	dir := filepath.Clean(o.Dir)
 	dirKey, err := lockKey(dir)

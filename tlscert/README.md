@@ -14,7 +14,8 @@ after `Load`, and after a `Reload` that changed the certificate.
    holds a value.
 3. `Dir/CertName` and `Dir/KeyName` (`cert.pem` and `key.pem` by default).
    `Dir` is cleaned lexically first, so `a/b/../c` is `a/c` whatever `a/b`
-   links to.
+   links to. `CertName` and `KeyName` must be plain file names in `Dir`: a
+   name with a path separator, `.` or `..` is an error.
 
 Each is both-or-neither (`ErrHalfPair`). A pair must parse, its key must
 match, and the certificate must be valid now (`ErrExpired`, `ErrNotYet`).

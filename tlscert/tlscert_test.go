@@ -1329,3 +1329,27 @@ func TestDirDotDotAfterSymlink(t *testing.T) {
 		t.Errorf("%s was created (err %v), not the directory written to", stray, err)
 	}
 }
+
+func TestNamesMustBeFileNames(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	for _, name := range []string{"../outside.pem", "sub/cert.pem", ".."} {
+		for _, field := range []string{"CertName", "KeyName"} {
+			t.Run(field+"="+name, func(t *testing.T) {
+				base := t.TempDir()
+				dir := filepath.Join(base, "tls")
+				opts := Options{Dir: dir, Missing: SelfSignedIfMissing}
+				if field == "CertName" {
+					opts.CertName = name
+				} else {
+					opts.KeyName = name
+				}
+				if _, err := Load(opts); err == nil {
+					t.Errorf("%s %q accepted", field, name)
+				}
+				if entries := dirEntries(t, base); len(entries) != 0 {
+					t.Errorf("files written: %v", entries)
+				}
+			})
+		}
+	}
+}
