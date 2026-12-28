@@ -89,8 +89,9 @@ key, and the next `Load` or `Reload` regenerates the pair.
   with `GetCertificate` serving the current pair. It is the caller's to
   tighten.
 - `Info()` describes the pair being served: its `Source` (`file`, `env`,
-  `dir` for a pair in `Dir` the package does not keep, or `generated`), names, validity, SHA-256 `Fingerprint`, and whether
-  it was `Generated` and why (`Reason`).
+  `dir` for a pair in `Dir` the package does not keep, or `generated`),
+  names, validity, SHA-256 `Fingerprint`, and whether it was `Generated`
+  and why (`Reason`).
 - `Reload()` reloads the files when their size, modification time or
   symlink target changed; a pair that fails to load leaves the old one
   serving. For a generated pair it also regenerates as `Load` would.

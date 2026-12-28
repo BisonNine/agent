@@ -1332,7 +1332,7 @@ func TestDirDotDotAfterSymlink(t *testing.T) {
 
 func TestNamesMustBeFileNames(t *testing.T) {
 	stubHost(t, "alice", "", nil)
-	for _, name := range []string{"../outside.pem", "sub/cert.pem", ".."} {
+	for _, name := range []string{"../outside.pem", "sub/cert.pem", "..", "."} {
 		for _, field := range []string{"CertName", "KeyName"} {
 			t.Run(field+"="+name, func(t *testing.T) {
 				base := t.TempDir()
@@ -1343,8 +1343,9 @@ func TestNamesMustBeFileNames(t *testing.T) {
 				} else {
 					opts.KeyName = name
 				}
-				if _, err := Load(opts); err == nil {
-					t.Errorf("%s %q accepted", field, name)
+				_, err := Load(opts)
+				if err == nil || !strings.Contains(err.Error(), "must be file names in Dir") {
+					t.Errorf("%s %q: err %v, want the file-name rejection", field, name, err)
 				}
 				if entries := dirEntries(t, base); len(entries) != 0 {
 					t.Errorf("files written: %v", entries)
