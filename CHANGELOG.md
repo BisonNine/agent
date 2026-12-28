@@ -18,8 +18,9 @@ project uses [Semantic Versioning](https://semver.org/).
   `go.bison9.com/agent/tlscert`, the constant `Mark`), and only a pair in
   the directory whose certificate carries it is ever renewed, regenerated
   or written over. Any other pair there, CA-issued or self-signed, is the
-  operator's: loaded if valid, otherwise an error, and never written. The
-  package never writes to a path the operator named. Both files of a
+  operator's: loaded if valid, otherwise an error, and never written. A
+  symlink there whose target is missing is an error, never a missing pair.
+  The package never writes to a path the operator named. Both files of a
   generated pair are written to temporary files before either is renamed,
   and a marked certificate whose key is missing or does not match is
   regenerated. Generated files take their modes exactly (0600 by default)

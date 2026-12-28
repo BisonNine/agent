@@ -8,6 +8,7 @@
 package tlscert
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -59,5 +60,35 @@ func checkMode(t *testing.T, path string, want fs.FileMode) {
 	}
 	if got := fi.Mode().Perm(); got != want {
 		t.Errorf("%s mode = %o, want %o", filepath.Base(path), got, want)
+	}
+}
+
+// A marked pair whose key cannot be read is an error, not a pair to
+// regenerate: the key is left as it is.
+func TestMarkedPairUnreadableKeyNotReplaced(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode 000 file")
+	}
+	stubHost(t, "alice", "", nil)
+	dir := t.TempDir()
+	certPath, keyPath := filepath.Join(dir, DefaultCertName), filepath.Join(dir, DefaultKeyName)
+	writeSelfSigned(t, certPath, keyPath, aliceNames, t0)
+	before, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(keyPath, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(keyPath, 0o600) }) //nolint:errcheck // only lets TempDir clean up
+	if _, err := Load(Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)}); err == nil {
+		t.Error("Load succeeded with an unreadable key")
+	}
+	checkMode(t, keyPath, 0)
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(keyPath); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the key was rewritten: %v", err)
 	}
 }

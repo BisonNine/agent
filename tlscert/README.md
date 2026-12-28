@@ -43,7 +43,9 @@ Every certificate the package generates has the Subject Organization
 `go.bison9.com/agent/tlscert` (the constant `Mark`) and is self-signed. Only
 such a certificate is ever renewed or written over. The mark is a Subject
 field rather than a private extension because the package has no registered
-OID arc of its own to put one under.
+OID arc of its own to put one under. An operator's self-signed certificate
+whose Subject Organization is `go.bison9.com/agent/tlscert` is therefore
+treated as generated, and may be overwritten.
 
 **Migration:** a self-signed pair generated before the mark existed (an
 existing `self-signed.crt`, say) has no mark, so it is now treated as the

@@ -74,6 +74,12 @@ func writeFile(t *testing.T, path string, data []byte) {
 // certificate would be.
 func writeCASigned(t *testing.T, certPath, keyPath string, notBefore, notAfter time.Time, names ...string) {
 	t.Helper()
+	writeCASignedOrg(t, certPath, keyPath, nil, notBefore, notAfter, names...)
+}
+
+// writeCASignedOrg is writeCASigned with the leaf's Subject Organization.
+func writeCASignedOrg(t *testing.T, certPath, keyPath string, org []string, notBefore, notAfter time.Time, names ...string) {
+	t.Helper()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +107,7 @@ func writeCASigned(t *testing.T, certPath, keyPath string, notBefore, notAfter t
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(2),
-		Subject:      pkix.Name{CommonName: names[0]},
+		Subject:      pkix.Name{CommonName: names[0], Organization: org},
 		NotBefore:    notBefore,
 		NotAfter:     notAfter,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
@@ -943,5 +949,165 @@ func TestLookupFQDN(t *testing.T) {
 		if got := lookupFQDN("alice"); got != want {
 			t.Errorf("cname %q: got %q, want %q", cname, got, want)
 		}
+	}
+}
+
+// A certificate with the mark that a CA issued is not one this package
+// generated: it is the operator's, even when expiring and not covering the
+// names.
+func TestCAIssuedCertificateWithMarkIsOperators(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	dir := t.TempDir()
+	writeCASignedOrg(t, filepath.Join(dir, DefaultCertName), filepath.Join(dir, DefaultKeyName), []string{Mark}, t0.Add(-time.Hour), t0.Add(24*time.Hour), "op.example")
+	before := readBoth(t, dir)
+	c := mustLoad(t, Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)})
+	if info := c.Info(); info.Source != SourceDir || info.Generated || info.SelfSigned {
+		t.Errorf("info = %+v", info)
+	}
+	if err := c.Regenerate(); !errors.Is(err, ErrNotGenerated) {
+		t.Errorf("Regenerate err = %v, want ErrNotGenerated", err)
+	}
+	if !bytes.Equal(before, readBoth(t, dir)) {
+		t.Error("the CA-issued pair was rewritten")
+	}
+}
+
+// A symlink in Dir whose target is missing (an unmounted secrets volume, say)
+// is the operator's: an error, never a missing pair to generate.
+func TestDanglingSymlinksNeverReplaced(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	for _, tc := range []struct {
+		name              string
+		certLink, keyLink bool
+	}{
+		{"both", true, true},
+		{"certificate", true, false},
+		{"key beside a marked certificate", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			gone := filepath.Join(t.TempDir(), "unmounted")
+			certPath, keyPath := filepath.Join(dir, DefaultCertName), filepath.Join(dir, DefaultKeyName)
+			if !tc.certLink || !tc.keyLink {
+				writeSelfSigned(t, certPath, keyPath, aliceNames, t0)
+			}
+			links := map[string]bool{certPath: tc.certLink, keyPath: tc.keyLink}
+			for path, link := range links {
+				if !link {
+					continue
+				}
+				if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(gone, filepath.Base(path)), path); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			}
+			if _, err := Load(Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)}); err == nil {
+				t.Error("Load succeeded")
+			}
+			for path, link := range links {
+				if !link {
+					continue
+				}
+				fi, err := os.Lstat(path)
+				if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+					t.Errorf("%s was replaced: %v", filepath.Base(path), err)
+					continue
+				}
+				if target, err := os.Readlink(path); err != nil || target != filepath.Join(gone, filepath.Base(path)) {
+					t.Errorf("%s now points to %q: %v", filepath.Base(path), target, err)
+				}
+			}
+			if _, err := os.Stat(gone); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the symlink target was created: %v", err)
+			}
+		})
+	}
+}
+
+// Regenerate refuses a pair it did not generate, even once its files are
+// gone.
+func TestRegenerateAfterOperatorPairDeleted(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	dir := t.TempDir()
+	certPath, keyPath := filepath.Join(dir, DefaultCertName), filepath.Join(dir, DefaultKeyName)
+	writeCASigned(t, certPath, keyPath, t0.Add(-time.Hour), t0.AddDate(1, 0, 0), "op.example")
+	c := mustLoad(t, Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)})
+	for _, p := range []string{certPath, keyPath} {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Regenerate(); !errors.Is(err, ErrNotGenerated) {
+		t.Errorf("Regenerate err = %v, want ErrNotGenerated", err)
+	}
+	if got := dirEntries(t, dir); len(got) != 0 {
+		t.Errorf("Dir holds %v", got)
+	}
+}
+
+// stubRename replaces the rename that moves a temporary file into place.
+func stubRename(t *testing.T, f func(oldpath, newpath string) error) {
+	t.Helper()
+	old := rename
+	t.Cleanup(func() { rename = old })
+	rename = f
+}
+
+// When the second rename of a first generation fails, the next Load
+// recovers. With the certificate renamed first, the failure leaves a marked
+// certificate without a key, which is regenerated; a key without a
+// certificate would be an error.
+func TestSecondRenameFailureRecovers(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	dir := t.TempDir()
+	opts := Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)}
+	calls := 0
+	stubRename(t, func(oldpath, newpath string) error {
+		calls++
+		if calls == 2 {
+			return errors.New("injected rename failure")
+		}
+		return os.Rename(oldpath, newpath)
+	})
+	if _, err := Load(opts); err == nil {
+		t.Fatal("Load succeeded despite the failed rename")
+	}
+	rename = os.Rename
+	c, err := Load(opts)
+	if err != nil {
+		t.Fatalf("Load after the failed rename: %v", err)
+	}
+	if info := c.Info(); !info.Generated || info.Source != SourceGenerated {
+		t.Errorf("info = %+v", info)
+	}
+	if _, err := tls.LoadX509KeyPair(filepath.Join(dir, DefaultCertName), filepath.Join(dir, DefaultKeyName)); err != nil {
+		t.Errorf("the pair on disk does not load: %v", err)
+	}
+	if got := dirEntries(t, dir); !slices.Equal(got, []string{DefaultCertName, DefaultKeyName}) {
+		t.Errorf("Dir holds %v", got)
+	}
+}
+
+// A regenerated file replaces the old one in a single rename: the old file
+// is never removed first, so the pair is never absent.
+func TestRegenerateNeverRemovesTargetFirst(t *testing.T) {
+	stubHost(t, "alice", "", nil)
+	dir := t.TempDir()
+	c := mustLoad(t, Options{Dir: dir, Missing: SelfSignedIfMissing, Clock: clock.NewFake(t0)})
+	renamed := 0
+	stubRename(t, func(oldpath, newpath string) error {
+		renamed++
+		if _, err := os.Lstat(newpath); err != nil {
+			t.Errorf("%s was absent when renamed into: %v", filepath.Base(newpath), err)
+		}
+		return os.Rename(oldpath, newpath)
+	})
+	if err := c.Regenerate(); err != nil {
+		t.Fatal(err)
+	}
+	if renamed != 2 {
+		t.Errorf("renamed %d files, want 2", renamed)
 	}
 }

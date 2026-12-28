@@ -32,6 +32,9 @@ var (
 	lookupCNAME    = net.DefaultResolver.LookupCNAME
 )
 
+// rename moves a temporary file into place, replaced in tests to make it fail.
+var rename = os.Rename
+
 const cnameTimeout = 2 * time.Second
 
 // expectedNames are the names a generated certificate covers: the hostname,
@@ -217,12 +220,12 @@ func writePair(certPath string, certPEM []byte, keyPath string, keyPEM []byte, m
 		_ = os.Remove(certTmp) //nolint:errcheck // the write already failed; a leftover temporary file is harmless
 		return err
 	}
-	if err := os.Rename(certTmp, certPath); err != nil {
+	if err := rename(certTmp, certPath); err != nil {
 		_ = os.Remove(certTmp) //nolint:errcheck // the rename already failed; a leftover temporary file is harmless
 		_ = os.Remove(keyTmp)  //nolint:errcheck // as above
 		return fmt.Errorf("tlscert: %w", err)
 	}
-	if err := os.Rename(keyTmp, keyPath); err != nil {
+	if err := rename(keyTmp, keyPath); err != nil {
 		_ = os.Remove(keyTmp) //nolint:errcheck // the rename already failed; a leftover temporary file is harmless
 		return fmt.Errorf("tlscert: %w", err)
 	}

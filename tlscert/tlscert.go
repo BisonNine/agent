@@ -308,10 +308,10 @@ var (
 // the certificate carries the package's mark, whatever the state of its key.
 // A certificate without the mark is the operator's (errOperator). Anything
 // else is an error and neither file is touched: a key without a certificate,
-// or a certificate that does not parse.
+// a certificate that does not parse, or a symlink whose target is missing.
 func (c *Certificate) replaceable() (*x509.Certificate, error) {
-	certPEM, certErr := os.ReadFile(c.certFile)
-	_, keyErr := os.Stat(c.keyFile)
+	_, certErr := os.Lstat(c.certFile)
+	_, keyErr := os.Lstat(c.keyFile)
 	certMissing, keyMissing := errors.Is(certErr, fs.ErrNotExist), errors.Is(keyErr, fs.ErrNotExist)
 	if certErr != nil && !certMissing {
 		return nil, fmt.Errorf("tlscert: %w", certErr)
@@ -325,6 +325,15 @@ func (c *Certificate) replaceable() (*x509.Certificate, error) {
 	if certMissing {
 		return nil, fmt.Errorf("%w: %w (the key %s exists and is not replaced)", ErrMissing, certErr, c.keyFile)
 	}
+	if !keyMissing {
+		if _, err := os.Stat(c.keyFile); err != nil {
+			return nil, targetErr(c.keyFile, err)
+		}
+	}
+	certPEM, err := os.ReadFile(c.certFile)
+	if err != nil {
+		return nil, targetErr(c.certFile, err)
+	}
 	leaf, err := parseFirstCert(certPEM)
 	if err != nil {
 		return nil, fmt.Errorf("tlscert: %s: %w", c.certFile, err)
@@ -333,6 +342,14 @@ func (c *Certificate) replaceable() (*x509.Certificate, error) {
 		return nil, errOperator
 	}
 	return leaf, nil
+}
+
+// targetErr reports an error reading through a path that Lstat found.
+func targetErr(path string, err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("tlscert: %s is a symlink whose target is missing; it is not replaced: %w", path, err)
+	}
+	return fmt.Errorf("tlscert: %w", err)
 }
 
 // read loads and validates the pair from its files.
