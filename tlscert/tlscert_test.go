@@ -11,9 +11,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"io/fs"
@@ -806,6 +808,20 @@ func TestInspect(t *testing.T) {
 	loaded := mustLoad(t, Options{CertFile: cert, KeyFile: key, Clock: clock.NewFake(t0)}).Info()
 	if loaded.Fingerprint != info.Fingerprint || len(info.Fingerprint) != 32*3-1 {
 		t.Errorf("fingerprint %q, loaded %q", info.Fingerprint, loaded.Fingerprint)
+	}
+	block, _ := pem.Decode(data)
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(leaf.Raw)
+	digest := strings.ToUpper(hex.EncodeToString(sum[:]))
+	pairs := make([]string, 0, len(sum))
+	for i := 0; i < len(digest); i += 2 {
+		pairs = append(pairs, digest[i:i+2])
+	}
+	if want := strings.Join(pairs, ":"); info.Fingerprint != want {
+		t.Errorf("fingerprint %q, want %q", info.Fingerprint, want)
 	}
 
 	if _, err := Inspect(filepath.Join(base, "none.pem")); !errors.Is(err, ErrMissing) {
