@@ -120,10 +120,10 @@ type Options struct {
 	Names []string
 
 	// Modes of Dir and its missing parents, when this package creates them,
-	// and of a generated pair; zero fields mean 0700 and 0600. Modes are set exactly, whatever the
-	// umask, except that the private key never gets the "other" bits: it
-	// takes File &^ 0o007, so it may be group-readable (0640, say) but is
-	// never world-readable.
+	// and of a generated pair; zero fields mean 0700 and 0600. Modes are
+	// set exactly, whatever the umask, except that the private key never
+	// gets the "other" bits: it takes File &^ 0o007, so it may be
+	// group-readable (0640, say) but is never world-readable.
 	Modes fsmode.Modes
 
 	// Clock is the time source; nil means clock.Real.
